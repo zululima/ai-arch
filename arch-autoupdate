@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""Score the pending pacman upgrade with fixed rules and upgrade when the score passes.
+
+check   score today's pending upgrade and print the report; changes nothing
+run     what the timer runs as root: check, log, then upgrade or hold
+status  print the last run's result
+ack     mark a news item as handled so it stops holding the upgrade
+"""
+
+import argparse
+import configparser
+import datetime as dt
+import email.utils
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+import xml.etree.ElementTree as ET
+
+CONF_PATH = os.environ.get("ARCH_AUTOUPDATE_CONF", "/etc/arch-autoupdate.conf")
+STATE_DIR = "/var/lib/arch-autoupdate"
+LOG_DIR = "/var/log/arch-autoupdate"
+PACMAN_LOG = "/var/log/pacman.log"
+USER_AGENT = "arch-autoupdate/1 (+https://archlinux.org)"
+
+DEFAULTS = {
+    "threshold": "70",
+    "pacman_conf": "/etc/pacman.conf",
+    "extra_arch": "x86_64_v4",
+    "scan_paths": "",
+    "min_free_root_gib": "10",
+    "min_free_esp_mib": "300",
+    "stale_days": "30",
+    "news_days": "7",
+}
+
+NEWS_FEEDS = [
+    ("Arch", "https://archlinux.org/feeds/news/", False),
+    ("CachyOS", "https://cachyos.org/rss.xml", True),
+]
+MANUAL_RE = re.compile(
+    r"manual intervention|requires? manual|intervention (is )?required|"
+    r"before (you )?upgrad|action required|will break|breaking change",
+    re.I,
+)
+
+# (category, package regex), first match wins
+CATEGORIES = [
+    ("firmware", r"^linux-firmware"),
+    ("nvidia", r"nvidia"),
+    ("kernel", r"^linux-cachyos(-lts)?(-headers)?$|^linux(-lts|-zen|-hardened)?(-headers)?$"),
+    ("mesa", r"^(lib32-)?(mesa|vulkan-(intel|radeon|swrast|mesa-layers|nouveau))$"),
+    ("libc", r"^(lib32-)?(glibc|gcc-libs)$"),
+    ("systemd", r"^(lib32-)?systemd(-libs|-sysvcompat|-resolvconf)?$"),
+    ("boot", r"^(limine|limine-.*|mkinitcpio|intel-ucode|amd-ucode|snapper|snap-pac|btrfs-progs)$"),
+    ("plasma", r"^(kwin|plasma-.*|plasma5support|kf6-.*|kscreen|powerdevil|kde-.*)$"),
+    ("qt", r"^(lib32-)?qt[56]-"),
+    ("python", r"^python$"),
+    ("pacman", r"^pacman$"),
+]
+
+# points taken off for each risky category the upgrade touches, by size of the version jump
+JUMP_POINTS = {
+    "kernel": {"major": 30, "minor": 20, "patch": 6, "rebuild": 2},
+    "nvidia": {"major": 30, "minor": 8, "patch": 8, "rebuild": 2},
+    "firmware": {"major": 3, "minor": 3, "patch": 3, "rebuild": 3},
+    "mesa": {"major": 25, "minor": 12, "patch": 4, "rebuild": 1},
+    "libc": {"major": 40, "minor": 25, "patch": 6, "rebuild": 2},
+    "systemd": {"major": 20, "minor": 8, "patch": 4, "rebuild": 1},
+    "boot": {"major": 30, "minor": 12, "patch": 4, "rebuild": 1},
+    "plasma": {"major": 40, "minor": 20, "patch": 4, "rebuild": 1},
+    "qt": {"major": 40, "minor": 15, "patch": 4, "rebuild": 1},
+    "python": {"major": 40, "minor": 40, "patch": 0, "rebuild": 0},
+    "pacman": {"major": 30, "minor": 15, "patch": 4, "rebuild": 1},
+}
+OTHER_POINTS = {
+    "upstream_issue": 10,
+    "upstream_issue_cap": 30,
+    "news_names_package": 5,
+    "news_names_package_cap": 15,
+    "local_build_replaced": 3,
+    "stale": 10,
+}
+# older releases have been tested by more people: the jump points shrink with age
+AGE_FACTORS = [(2, 1.0), (7, 0.5), (None, 0.25)]
+
+ISSUE_SKIP_RE = re.compile(
+    r"^\s*\[?(feature|package request|question)|feature request|package request|"
+    r"new (upstream )?version|out[- ]of[- ]date|outdated|please (update|bump)|^\s*(update|bump|upgrade) to",
+    re.I,
+)
+AMD_RE = re.compile(r"\bamd(gpu)?\b|radeon|ryzen|\brdna\d?\b|\bvega\b|\brx ?\d{3,4}", re.I)
+INTEL_GPU_RE = re.compile(r"\bi915\b|\bxe\b driver|intel arc|\barc a\d{3}", re.I)
+
+
+def sh(args, check=False, env=None, timeout=600):
+    e = dict(os.environ, LC_ALL="C", TZ="UTC")
+    if env:
+        e.update(env)
+    p = subprocess.run(args, capture_output=True, text=True, env=e, timeout=timeout)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"{' '.join(args)} failed: {p.stderr.strip()[:500]}")
+    return p
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def load_conf():
+    cp = configparser.ConfigParser()
+    cp.read_dict({"general": DEFAULTS})
+    cp.read(CONF_PATH)
+    return cp["general"]
+
+
+def fetch(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def html_text(s):
+    s = re.sub(r"(?s)<(script|style)[^>]*>.*?</\1>", " ", s)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+
+
+def upstream_nums(ver):
+    v = ver.split(":", 1)[-1].rsplit("-", 1)[0]
+    up = re.split(r"[+~_]|\.r\d", v)[0]
+    return up, [int(x) for x in re.findall(r"\d+", up)]
+
+
+def jump(old, new):
+    ou, on = upstream_nums(old)
+    nu, nn = upstream_nums(new)
+    if on[:1] != nn[:1]:
+        return "major"
+    if on[1:2] != nn[1:2]:
+        return "minor"
+    if ou != nu or old.split(":", 1)[-1].rsplit("-", 1)[0] != new.split(":", 1)[-1].rsplit("-", 1)[0]:
+        return "patch"
+    return "rebuild"
+
+
+def age_factor(days):
+    for limit, f in AGE_FACTORS:
+        if limit is None or days < limit:
+            return f
+    return AGE_FACTORS[-1][1]
+
+
+def category(name):
+    for cat, rx in CATEGORIES:
+        if re.search(rx, name):
+            return cat
+    return None
+
+
+def parse_info(text):
+    """pacman -Qi / -Si output into a list of dicts."""
+    out, cur, key = [], {}, None
+    for line in text.splitlines():
+        if not line.strip():
+            if cur:
+                out.append(cur)
+            cur, key = {}, None
+            continue
+        m = re.match(r"^([A-Za-z][A-Za-z ]+?)\s*: (.*)$", line)
+        if m:
+            key = m.group(1)
+            cur[key] = m.group(2).strip()
+        elif key:
+            cur[key] += " " + line.strip()
+    if cur:
+        out.append(cur)
+    return out
+
+
+def last_full_upgrade():
+    """Time of the last full system upgrade whose transaction completed."""
+    started, last = None, None
+    rx = re.compile(r"^\[([^\]]+)\] \[(PACMAN|ALPM)\] (.*)$")
+    with open(PACMAN_LOG, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = rx.match(line)
+            if not m:
+                continue
+            ts, src, msg = m.groups()
+            if src == "PACMAN" and msg.startswith("Running "):
+                started = None
+            elif src == "PACMAN" and msg == "starting full system upgrade":
+                started = ts
+            elif src == "ALPM" and msg == "transaction completed" and started:
+                last, started = started, None
+    return dt.datetime.fromisoformat(last).astimezone(dt.timezone.utc) if last else None
+
+
+class Assessment:
+    def __init__(self, conf, dbdir, acked):
+        self.conf = conf
+        self.dbdir = dbdir
+        self.acked = acked
+        self.holds = []      # reasons that stop the upgrade whatever the score
+        self.points = []     # (points, rule, detail)
+        self.notes = []      # facts listed without points
+        self.pending = []    # dicts: name, old, new, repo, base, built, size
+        self.news = []
+
+    def hold(self, msg):
+        self.holds.append(msg)
+
+    def take(self, pts, rule, detail):
+        if pts:
+            self.points.append((round(pts, 1), rule, detail))
+
+    def take_each(self, each, cap, rule, details):
+        """One entry per item, the total cut off at cap."""
+        left = cap
+        for d in details:
+            pts = min(each, left)
+            self.points.append((pts, rule, d)) if pts else self.notes.append(f"{rule} (over the cap): {d}")
+            left -= pts
+
+    @property
+    def score(self):
+        return max(0, round(100 - sum(p for p, _, _ in self.points)))
+
+    def pacman_conf(self):
+        """pacman.conf, or a copy with the extra architecture when the real one lacks it."""
+        base = self.conf["pacman_conf"]
+        extra = self.conf["extra_arch"].split()
+        arch = sh(["pacman-conf", "--config", base, "Architecture"]).stdout.split()
+        if all(a in arch for a in extra):
+            return base, False
+        copy = os.path.join(self.dbdir, "pacman.conf")
+        with open(base) as f, open(copy, "w") as g:
+            g.write(re.sub(r"(?m)^Architecture\s*=.*$", "Architecture = " + " ".join(arch + extra), f.read()))
+        return copy, True
+
+    # --- the pending upgrade -------------------------------------------------
+    def sync_db(self):
+        os.makedirs(self.dbdir, exist_ok=True)
+        p = sh(["checkupdates"], env={"CHECKUPDATES_DB": self.dbdir})
+        if p.returncode not in (0, 2):
+            raise RuntimeError(f"checkupdates failed: {p.stderr.strip()[:500]}")
+        return [l.split()[0] for l in p.stdout.splitlines() if " -> " in l]
+
+    def plan(self):
+        base, missing_arch = self.pacman_conf()
+        if missing_arch:
+            real = self.conf["pacman_conf"]
+            self.hold(
+                f"{real} has Architecture resolving to "
+                f"{' '.join(sh(['pacman-conf', '--config', real, 'Architecture']).stdout.split())} "
+                f"without {self.conf['extra_arch']}, so pacman refuses the {self.conf['extra_arch']} "
+                f"kernel packages and pacman -Syu fails. Fix: 'Architecture = auto "
+                f"{self.conf['extra_arch']}' in {real}. The rest of this report scores the upgrade "
+                f"as it would run with that fix."
+            )
+        p = sh(["pacman", "-Sup", "--config", base, "--dbpath", self.dbdir, "--logfile", "/dev/null",
+                "--print-format", "%n|%v|%r|%e|%b|%s"])
+        if p.returncode != 0:
+            self.hold("pacman's dry run of the upgrade fails: " + " ".join(p.stderr.split())[:600])
+            return []
+        return [l.split("|") for l in p.stdout.splitlines() if l.count("|") == 5]
+
+    def gather(self):
+        names = self.sync_db()
+        rows = self.plan()
+        if not names and not rows:
+            return
+        installed = {}
+        q = sh(["pacman", "-Q"]).stdout
+        for l in q.splitlines():
+            n, v = l.split()
+            installed[n] = v
+        if not rows:
+            # the dry run failed: score the list checkupdates gives, from the synced db
+            info = parse_info(sh(["pacman", "-Si", "--dbpath", self.dbdir] + names).stdout)
+            rows = [[i["Name"], i["Version"], i["Repository"], i.get("Base", i["Name"]),
+                     i["Build Date"], "0"] for i in info]
+        for n, v, repo, base, built, size in rows:
+            try:
+                b = dt.datetime.strptime(built, "%a %b %d %H:%M:%S %Y").replace(tzinfo=dt.timezone.utc)
+            except ValueError:
+                b = now()
+            self.pending.append({"name": n, "old": installed.get(n), "new": v, "repo": repo,
+                                 "base": base or n, "built": b, "size": int(size or 0)})
+
+    # --- rules ----------------------------------------------------------------
+    def rule_jumps(self):
+        bycat = {}
+        for p in self.pending:
+            cat = category(p["name"])
+            if not cat or not p["old"]:
+                continue
+            j = jump(p["old"], p["new"])
+            days = (now() - p["built"]).total_seconds() / 86400
+            pts = JUMP_POINTS[cat][j] * age_factor(days)
+            if cat not in bycat or pts > bycat[cat][0]:
+                bycat[cat] = (pts, p, j, days)
+        for cat, (pts, p, j, days) in sorted(bycat.items()):
+            self.take(pts, f"{cat} {j}", f"{p['name']} {p['old']} -> {p['new']}, built {days:.1f} days ago")
+
+    def rule_local_builds(self):
+        names = [p["name"] for p in self.pending if p["old"]]
+        if not names:
+            return
+        for i in parse_info(sh(["pacman", "-Qi"] + names).stdout):
+            if i.get("Packager", "") == "Unknown Packager":
+                p = next(x for x in self.pending if x["name"] == i["Name"])
+                self.take(OTHER_POINTS["local_build_replaced"], "local build replaced",
+                          f"{p['name']} {p['old']} was built here; the {p['repo']} build {p['new']} replaces it")
+
+    def lib_provides(self, info):
+        return {x.split("=")[0]: x for x in info.get("Provides", "").split() if re.match(r"lib.*\.so=", x)}
+
+    def rule_sonames(self):
+        names = [p["name"] for p in self.pending if p["old"]]
+        if not names:
+            return set()
+        old = {i["Name"]: self.lib_provides(i) for i in parse_info(sh(["pacman", "-Qi"] + names).stdout)}
+        new = {i["Name"]: self.lib_provides(i) for i in
+               parse_info(sh(["pacman", "-Si", "--dbpath", self.dbdir] + names).stdout)}
+        gone = set()
+        for n, provs in old.items():
+            for lib, full in provs.items():
+                if full not in new.get(n, {}).values():
+                    gone.add(lib)
+                    self.notes.append(f"soname change, which pacman resolves for repo packages: {n} no longer provides {full}"
+                                      + (f" (now {new[n][lib]})" if lib in new.get(n, {}) else ""))
+        return gone
+
+    def foreign_elves(self):
+        files = []
+        for n in sh(["pacman", "-Qmq"]).stdout.split():
+            files += [l.split(" ", 1)[1] for l in sh(["pacman", "-Ql", n]).stdout.splitlines()]
+        for d in self.conf["scan_paths"].split():
+            if os.path.isdir(d):
+                files += [os.path.join(d, f) for f in os.listdir(d)]
+        out = []
+        for f in files:
+            try:
+                if os.path.isfile(f) and not os.path.islink(f):
+                    with open(f, "rb") as fh:
+                        if fh.read(4) == b"\x7fELF":
+                            out.append(f)
+            except OSError:
+                pass
+        return out
+
+    def rule_foreign_libs(self):
+        """A program pacman does not upgrade must still find every library it links."""
+        pending = {p["name"]: p for p in self.pending if p["old"]}
+        sonames = {}
+        for l in sh(["ldconfig", "-p"]).stdout.splitlines()[1:]:
+            m = re.match(r"\s*(\S+) \(([^)]*)\) => (\S+)", l)
+            if m and "x86-64" in m.group(2):
+                sonames.setdefault(m.group(1), m.group(3))
+        owners_needed = {}
+        for f in self.foreign_elves():
+            d = sh(["readelf", "-d", f]).stdout
+            for lib in re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", d):
+                path = sonames.get(lib)
+                if not path:
+                    continue
+                owners_needed.setdefault(os.path.realpath(path), set()).add((lib, f))
+        if not owners_needed:
+            return
+        o = sh(["pacman", "-Qoq"] + sorted(owners_needed))
+        owners = o.stdout.split()
+        paths = sorted(owners_needed)
+        if len(owners) != len(paths):
+            owners = [sh(["pacman", "-Qoq", x]).stdout.strip() for x in paths]
+        touched = {}
+        for path, owner in zip(paths, owners):
+            if owner in pending:
+                touched.setdefault(owner, []).append(path)
+        if not touched:
+            return
+        sh(["fakeroot", "--", "pacman", "-Fy", "--disable-sandbox-filesystem", "--dbpath", self.dbdir,
+            "--logfile", "/dev/null"])
+        checked = set()
+        for owner, plist in touched.items():
+            fl = sh(["pacman", "-Fl", "--dbpath", self.dbdir, owner])
+            newfiles = {"/" + l.split(" ", 1)[1] for l in fl.stdout.splitlines() if " " in l}
+            if not newfiles:
+                self.hold(f"cannot read the file list of {owner} {pending[owner]['new']}, which "
+                          f"programs pacman does not upgrade link against")
+                continue
+            for path in plist:
+                for lib, user in sorted(owners_needed[path]):
+                    if not any(nf.endswith("/" + lib) for nf in newfiles):
+                        self.hold(f"{user} links {lib} from {owner}, and {owner} "
+                                  f"{pending[owner]['new']} no longer ships it")
+                    else:
+                        checked.add(user)
+
+        if checked:
+            self.notes.append(f"programs pacman does not upgrade still find every library they link from "
+                              f"upgraded packages: {', '.join(sorted(checked))}")
+
+    def rule_news(self, since):
+        if since is None:
+            self.hold("no completed full system upgrade in pacman.log to date the news from")
+            return
+        names = {p["name"] for p in self.pending if len(p["name"]) >= 4}
+        news_named = []
+        for source, url, fetch_page in NEWS_FEEDS:
+            try:
+                root = ET.fromstring(fetch(url))
+            except Exception as e:
+                self.hold(f"cannot read {source} news ({url}): {e}")
+                continue
+            for it in root.iter("item"):
+                title = html.unescape(it.findtext("title") or "")
+                link = it.findtext("link") or ""
+                guid = it.findtext("guid") or link
+                try:
+                    pub = email.utils.parsedate_to_datetime(it.findtext("pubDate"))
+                except (TypeError, ValueError):
+                    continue
+                if pub <= since:
+                    continue
+                body = html_text(it.findtext("description") or "")
+                if fetch_page and link:
+                    try:
+                        body += " " + html_text(fetch(link))
+                    except Exception as e:
+                        self.hold(f"cannot read {source} news page {link}: {e}")
+                text = f"{title} {body}"
+                item = {"source": source, "title": title, "link": link, "id": guid,
+                        "date": pub.isoformat(), "acked": guid in self.acked}
+                self.news.append(item)
+                manual = MANUAL_RE.search(text)
+                named = sorted(n for n in names if re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", text))
+                item["manual"] = bool(manual)
+                item["names"] = named
+                if manual and not item["acked"]:
+                    self.hold(f"{source} news {pub:%Y-%m-%d} '{title}' says "
+                              f"'{manual.group(0)}': read {link}, do what it asks, then run "
+                              f"arch-autoupdate ack '{guid}'")
+                elif named and not item["acked"] and (now() - pub).days < int(self.conf["news_days"]):
+                    news_named.append(f"{source} {pub:%Y-%m-%d} '{title}' names "
+                                      f"{', '.join(named[:8])}{' ...' if len(named) > 8 else ''}")
+                else:
+                    self.notes.append(f"news {source} {pub:%Y-%m-%d} '{title}'"
+                                      + (" (acknowledged)" if item["acked"] else ""))
+        self.take_each(OTHER_POINTS["news_names_package"], OTHER_POINTS["news_names_package_cap"],
+                       "news names a pending package", news_named)
+
+    def hardware(self):
+        lspci = sh(["lspci"]).stdout.lower() if shutil.which("lspci") else ""
+        with open("/proc/cpuinfo") as f:
+            cpu = f.read().lower()
+        gpus = "\n".join(l for l in lspci.splitlines() if re.search(r"vga|display|3d", l))
+        return {"amd": "authenticamd" in cpu or bool(re.search(r"\b(amd|ati)\b", gpus)),
+                "intel_gpu": "intel" in gpus}
+
+    def rule_upstream_issues(self):
+        """Open bug reports filed against the new versions of the risky packages."""
+        hw = self.hardware()
+        risky = [p for p in self.pending if p["old"] and category(p["name"]) in JUMP_POINTS
+                 and jump(p["old"], p["new"]) != "rebuild"]
+        found = []
+        seen_bases = set()
+        for p in risky:
+            if p["repo"] not in ("core", "extra", "multilib") or p["base"] in seen_bases:
+                continue
+            seen_bases.add(p["base"])
+            since = p["built"].strftime("%Y-%m-%dT%H:%M:%SZ")
+            proj = urllib.request.quote(f"archlinux/packaging/packages/{p['base']}", safe="")
+            url = (f"https://gitlab.archlinux.org/api/v4/projects/{proj}/issues"
+                   f"?state=opened&created_after={since}&per_page=50")
+            try:
+                issues = json.loads(fetch(url))
+            except Exception as e:
+                self.notes.append(f"could not read Arch issues for {p['base']}: {e}")
+                continue
+            for i in issues:
+                if not ISSUE_SKIP_RE.search(i.get("title", "")):
+                    found.append((p["base"], i.get("title", ""), i.get("web_url", "")))
+        cachy = [p for p in risky if p["repo"].startswith("cachyos")]
+        if cachy:
+            since = min(p["built"] for p in cachy).strftime("%Y-%m-%dT%H:%M:%SZ")
+            vers = {upstream_nums(p["new"])[0] for p in cachy}
+            try:
+                issues = json.loads(fetch("https://api.github.com/repos/CachyOS/linux-cachyos/issues"
+                                          f"?state=open&since={since}&per_page=100"))
+            except Exception as e:
+                self.notes.append(f"could not read CachyOS kernel issues: {e}")
+                issues = []
+            for i in issues:
+                if "pull_request" in i or i.get("created_at", "") < since:
+                    continue
+                t = i.get("title", "")
+                if ISSUE_SKIP_RE.search(t) or not any(v in t for v in vers):
+                    continue
+                found.append(("linux-cachyos", t, i.get("html_url", "")))
+        counted = []
+        for base, t, url in found:
+            if (AMD_RE.search(t) and not hw["amd"]) or (INTEL_GPU_RE.search(t) and not hw["intel_gpu"]):
+                self.notes.append(f"issue skipped, hardware not in this machine: {base}: {t} {url}")
+                continue
+            counted.append(f"{base}: {t} {url}")
+        self.take_each(OTHER_POINTS["upstream_issue"], OTHER_POINTS["upstream_issue_cap"],
+                       "open upstream issue", counted)
+
+    def rule_machine(self, since):
+        st = os.statvfs("/")
+        free_root = st.f_bavail * st.f_frsize
+        need = max(int(self.conf["min_free_root_gib"]) << 30, 3 * sum(p["size"] for p in self.pending))
+        if free_root < need:
+            self.hold(f"free space on / is {free_root >> 30} GiB, under the {need >> 30} GiB needed")
+        esp = sh(["findmnt", "-t", "vfat", "-no", "TARGET"]).stdout.split()
+        for m in esp[:1]:
+            st = os.statvfs(m)
+            free = st.f_bavail * st.f_frsize
+            if free < int(self.conf["min_free_esp_mib"]) << 20:
+                self.hold(f"free space on the ESP {m} is {free >> 20} MiB, under {self.conf['min_free_esp_mib']} MiB")
+        if not (os.path.exists("/etc/snapper/configs/root") and sh(["pacman", "-Q", "snap-pac"]).returncode == 0):
+            self.hold("no snapper root config with snap-pac, so the upgrade would run without a snapshot")
+        if os.path.exists("/var/lib/pacman/db.lck"):
+            self.hold("another pacman transaction holds /var/lib/pacman/db.lck")
+        pacnew = sh(["find", "/etc", "-name", "*.pacnew", "-o", "-name", "*.pacsave"]).stdout.split()
+        if pacnew:
+            self.notes.append(f"{len(pacnew)} .pacnew/.pacsave files wait in /etc: {' '.join(sorted(pacnew))}")
+        if since and (now() - since).days > int(self.conf["stale_days"]):
+            self.take(OTHER_POINTS["stale"], "long since last upgrade", f"{(now() - since).days} days")
+
+    def run(self):
+        since = last_full_upgrade()
+        self.since = since
+        self.gather()
+        if not self.pending:
+            return
+        self.rule_jumps()
+        self.rule_local_builds()
+        self.rule_sonames()
+        self.rule_foreign_libs()
+        self.rule_news(since)
+        self.rule_upstream_issues()
+        self.rule_machine(since)
+
+    def verdict(self):
+        if not self.pending:
+            return "nothing"
+        if self.holds:
+            return "hold"
+        return "upgrade" if self.score >= int(self.conf["threshold"]) else "hold"
+
+    def report(self):
+        v = self.verdict()
+        lines = [f"arch-autoupdate {now().astimezone():%Y-%m-%d %H:%M %Z}",
+                 f"last full upgrade: {self.since.astimezone():%Y-%m-%d %H:%M}" if self.since else "last full upgrade: none found",
+                 f"pending: {len(self.pending)} packages, {sum(p['size'] for p in self.pending) / 2**20:.0f} MiB to download"]
+        if not self.pending:
+            lines.append("verdict: nothing to upgrade")
+            return "\n".join(lines)
+        lines.append(f"confidence: {self.score}/100, threshold {self.conf['threshold']}")
+        lines.append(f"verdict: {v.upper()}")
+        if self.holds:
+            lines.append("holds (each stops the upgrade whatever the score):")
+            lines += [f"  - {h}" for h in self.holds]
+        if self.points:
+            lines.append("points taken off:")
+            lines += [f"  -{p:g}  {r}: {d}" for p, r, d in self.points]
+        if self.notes:
+            lines.append("notes:")
+            lines += [f"  - {n}" for n in self.notes]
+        return "\n".join(lines)
+
+    def as_json(self):
+        return {"time": now().isoformat(), "verdict": self.verdict(), "score": self.score,
+                "threshold": int(self.conf["threshold"]), "holds": self.holds,
+                "points": [{"points": p, "rule": r, "detail": d} for p, r, d in self.points],
+                "notes": self.notes, "news": self.news,
+                "last_full_upgrade": self.since.isoformat() if self.since else None,
+                "pending": [{**p, "built": p["built"].isoformat()} for p in self.pending]}
+
+
+def read_acked():
+    try:
+        with open(os.path.join(STATE_DIR, "acked")) as f:
+            return {l.strip() for l in f if l.strip()}
+    except OSError:
+        return set()
+
+
+def cmd_check(args):
+    conf = load_conf()
+    dbdir = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")),
+                         "arch-autoupdate", "db") if os.geteuid() else os.path.join(STATE_DIR, "db")
+    a = Assessment(conf, dbdir, read_acked())
+    a.run()
+    print(json.dumps(a.as_json(), indent=1, default=str) if args.json else a.report())
+    return a
+
+
+def cmd_status(args):
+    try:
+        with open(os.path.join(STATE_DIR, "last.txt")) as f:
+            print(f.read(), end="")
+    except OSError:
+        print("no run yet")
+
+
+def cmd_ack(args):
+    if os.geteuid():
+        sys.exit("ack writes to " + STATE_DIR + ": run it with sudo")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(os.path.join(STATE_DIR, "acked"), "a") as f:
+        f.write(args.id + "\n")
+    print("acknowledged:", args.id)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check", help="score the pending upgrade, change nothing")
+    c.add_argument("--json", action="store_true")
+    sub.add_parser("status", help="print the last run's result")
+    k = sub.add_parser("ack", help="mark a news item as handled")
+    k.add_argument("id", help="the news item's id, as the hold names it")
+    args = ap.parse_args()
+    {"check": cmd_check, "status": cmd_status, "ack": cmd_ack}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()
