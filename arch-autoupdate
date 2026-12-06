@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Score the pending pacman upgrade with fixed rules and upgrade when the score passes.
+"""Score the pending pacman upgrade with fixed rules and install it at the next boot when it passes.
 
-check   score today's pending upgrade and print the report; changes nothing
-run     what the timer runs as root: check, log, then upgrade or hold
-status  print the last run's result
-ack     mark a news item as handled so it stops holding the upgrade
+check      score the pending upgrade and print the report; changes nothing
+run        what the timer runs as root: check, log, and when the score passes, download the
+           packages and stage them for systemd's offline-update mode at the next boot
+install    what the next boot runs in offline-update mode: install the staged upgrade, reboot
+test-boot  stage a test that boots into offline-update mode, installs nothing and reboots
+status     print the last check, what is staged and the last install
+ack        mark a news item as handled so it stops holding the upgrade
 """
 
 import argparse
 import configparser
 import datetime as dt
 import email.utils
+import hashlib
 import html
 import json
 import os
@@ -24,6 +28,9 @@ import xml.etree.ElementTree as ET
 CONF_PATH = os.environ.get("ARCH_AUTOUPDATE_CONF", "/etc/arch-autoupdate.conf")
 STATE_DIR = "/var/lib/arch-autoupdate"
 LOG_DIR = "/var/log/arch-autoupdate"
+STAGE_DIR = os.path.join(STATE_DIR, "staged")
+TESTED = os.path.join(STATE_DIR, "offline-mode-tested")
+UPDATE_LINK = "/system-update"
 PACMAN_LOG = "/var/log/pacman.log"
 USER_AGENT = "arch-autoupdate/1 (+https://archlinux.org)"
 
@@ -95,6 +102,8 @@ ISSUE_SKIP_RE = re.compile(
 )
 AMD_RE = re.compile(r"\bamd(gpu)?\b|radeon|ryzen|\brdna\d?\b|\bvega\b|\brx ?\d{3,4}", re.I)
 INTEL_GPU_RE = re.compile(r"\bi915\b|\bxe\b driver|intel arc|\barc a\d{3}", re.I)
+TPM_RE = re.compile(r"\btpm", re.I)
+SECURE_BOOT_RE = re.compile(r"secure ?boot|\bsbctl\b|\bshim\b|\bmok\b", re.I)
 
 
 def sh(args, check=False, env=None, timeout=600):
@@ -210,6 +219,7 @@ class Assessment:
         self.notes = []      # facts listed without points
         self.pending = []    # dicts: name, old, new, repo, base, built, size
         self.news = []
+        self.since = None
 
     def hold(self, msg):
         self.holds.append(msg)
@@ -262,8 +272,8 @@ class Assessment:
                 f"{self.conf['extra_arch']}' in {real}. The rest of this report scores the upgrade "
                 f"as it would run with that fix."
             )
-        p = sh(["pacman", "-Sup", "--config", base, "--dbpath", self.dbdir, "--logfile", "/dev/null",
-                "--print-format", "%n|%v|%r|%e|%b|%s"])
+        p = sh(["pacman", "-Sup", "--noconfirm", "--config", base, "--dbpath", self.dbdir,
+                "--logfile", "/dev/null", "--print-format", "%n|%v|%r|%e|%b|%s"])
         if p.returncode != 0:
             self.hold("pacman's dry run of the upgrade fails: " + " ".join(p.stderr.split())[:600])
             return []
@@ -454,17 +464,59 @@ class Assessment:
         self.take_each(OTHER_POINTS["news_names_package"], OTHER_POINTS["news_names_package_cap"],
                        "news names a pending package", news_named)
 
-    def hardware(self):
+    def machine_facts(self):
         lspci = sh(["lspci"]).stdout.lower() if shutil.which("lspci") else ""
         with open("/proc/cpuinfo") as f:
             cpu = f.read().lower()
         gpus = "\n".join(l for l in lspci.splitlines() if re.search(r"vga|display|3d", l))
+        luks = "crypto_LUKS" in sh(["lsblk", "-nro", "FSTYPE"]).stdout
+        try:
+            with open("/etc/crypttab") as f:
+                crypttab = f.read()
+        except OSError:
+            crypttab = "unreadable"
+        with open("/proc/cmdline") as f:
+            cmdline = f.read()
+        try:
+            with open("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c", "rb") as f:
+                secure_boot = f.read()[-1:] == b"\x01"
+        except OSError:
+            secure_boot = False
+        modules = set()
+        try:
+            with open(f"/lib/modules/{os.uname().release}/modules.dep") as f:
+                for l in f:
+                    m = re.match(r"(?:.*/)?([^/:]+)\.ko(?:\.\w+)?:", l)
+                    if m:
+                        modules.add(m.group(1).replace("-", "_"))
+        except OSError:
+            pass
         return {"amd": "authenticamd" in cpu or bool(re.search(r"\b(amd|ati)\b", gpus)),
-                "intel_gpu": "intel" in gpus}
+                "intel_gpu": "intel" in gpus,
+                "tpm_unlock": luks and ("tpm2" in crypttab or "tpm2" in cmdline or crypttab == "unreadable"),
+                "secure_boot": secure_boot,
+                "modules": modules,
+                "loaded": set(os.listdir("/sys/module"))}
+
+    def issue_skip_reason(self, title, facts):
+        """Why a bug report cannot apply to this machine, or None."""
+        if AMD_RE.search(title) and not facts["amd"]:
+            return "AMD hardware, this machine has none"
+        if INTEL_GPU_RE.search(title) and not facts["intel_gpu"]:
+            return "Intel graphics, this machine has none"
+        if TPM_RE.search(title) and not facts["tpm_unlock"]:
+            return "TPM, which no LUKS disk here unlocks with"
+        if SECURE_BOOT_RE.search(title) and not facts["secure_boot"]:
+            return "Secure Boot, which is off here"
+        named = {w.replace("-", "_") for w in re.findall(r"[a-z0-9_-]{4,}", title.lower())
+                 if re.search(r"[_\d]", w)} & facts["modules"]
+        if named and not named & facts["loaded"]:
+            return f"driver {', '.join(sorted(named))}, not loaded here"
+        return None
 
     def rule_upstream_issues(self):
         """Open bug reports filed against the new versions of the risky packages."""
-        hw = self.hardware()
+        facts = self.machine_facts()
         risky = [p for p in self.pending if p["old"] and category(p["name"]) in JUMP_POINTS
                  and jump(p["old"], p["new"]) != "rebuild"]
         found = []
@@ -504,8 +556,9 @@ class Assessment:
                 found.append(("linux-cachyos", t, i.get("html_url", "")))
         counted = []
         for base, t, url in found:
-            if (AMD_RE.search(t) and not hw["amd"]) or (INTEL_GPU_RE.search(t) and not hw["intel_gpu"]):
-                self.notes.append(f"issue skipped, hardware not in this machine: {base}: {t} {url}")
+            why = self.issue_skip_reason(t, facts)
+            if why:
+                self.notes.append(f"issue skipped, it is about {why}: {base}: {t} {url}")
                 continue
             counted.append(f"{base}: {t} {url}")
         self.take_each(OTHER_POINTS["upstream_issue"], OTHER_POINTS["upstream_issue_cap"],
@@ -592,6 +645,72 @@ def read_acked():
         return set()
 
 
+def need_root(what):
+    if os.geteuid():
+        sys.exit(f"{what} needs root; arch-autoupdate check is the dry run anyone can do")
+
+
+def write_file(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def log(kind, text):
+    write_file(os.path.join(LOG_DIR, f"{now().astimezone():%Y-%m-%d-%H%M%S}-{kind}.log"), text + "\n")
+    print(text, flush=True)
+
+
+def fingerprint():
+    return hashlib.sha256(sh(["pacman", "-Q"]).stdout.encode()).hexdigest()
+
+
+def staged_here():
+    return os.path.islink(UPDATE_LINK) and os.readlink(UPDATE_LINK) == STAGE_DIR
+
+
+def unstage():
+    was = staged_here()
+    if was:
+        os.unlink(UPDATE_LINK)
+    shutil.rmtree(STAGE_DIR, ignore_errors=True)
+    return was
+
+
+def stage(meta, dbdir=None):
+    """Copy the checked sync databases aside and point /system-update at them."""
+    if os.path.lexists(UPDATE_LINK) and not staged_here():
+        raise RuntimeError(f"{UPDATE_LINK} exists and belongs to another tool: {os.readlink(UPDATE_LINK)}")
+    shutil.rmtree(STAGE_DIR, ignore_errors=True)
+    os.makedirs(os.path.join(STAGE_DIR, "sync"))
+    if dbdir:
+        for f in os.listdir(os.path.join(dbdir, "sync")):
+            if f.endswith((".db", ".db.sig")):
+                shutil.copy2(os.path.join(dbdir, "sync", f), os.path.join(STAGE_DIR, "sync", f))
+    write_file(os.path.join(STAGE_DIR, "staged.json"), json.dumps(meta, indent=1))
+    tmp = UPDATE_LINK + ".arch-autoupdate"
+    if os.path.lexists(tmp):
+        os.unlink(tmp)
+    os.symlink(STAGE_DIR, tmp)
+    os.replace(tmp, UPDATE_LINK)
+
+
+def download(a):
+    conf = a.conf["pacman_conf"]
+    p = sh(["pacman", "-Suw", "--noconfirm", "--config", conf, "--dbpath", a.dbdir, "--logfile", "/dev/null"],
+           timeout=4 * 3600)
+    if p.returncode:
+        raise RuntimeError("download failed: " + " ".join(p.stderr.split())[:600])
+    files = sh(["pacman", "-Sup", "--noconfirm", "--config", conf, "--dbpath", a.dbdir,
+                "--logfile", "/dev/null", "--print-format", "%f"]).stdout.split()
+    caches = sh(["pacman-conf", "--config", conf, "CacheDir"]).stdout.split()
+    missing = [f for f in files if not any(os.path.exists(os.path.join(c, f)) for c in caches)]
+    if missing:
+        raise RuntimeError(f"{len(missing)} packages missing from the cache after the download: {missing[:5]}")
+    return len(files)
+
+
 def cmd_check(args):
     conf = load_conf()
     dbdir = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")),
@@ -602,17 +721,130 @@ def cmd_check(args):
     return a
 
 
-def cmd_status(args):
+def cmd_run(args):
+    need_root("run")
+    if os.path.exists("/var/lib/pacman/db.lck"):
+        log("check", f"arch-autoupdate {now().astimezone():%Y-%m-%d %H:%M}: pacman is busy "
+                     "(/var/lib/pacman/db.lck), no check this time")
+        return
+    a = Assessment(load_conf(), os.path.join(STATE_DIR, "db"), read_acked())
     try:
-        with open(os.path.join(STATE_DIR, "last.txt")) as f:
-            print(f.read(), end="")
-    except OSError:
-        print("no run yet")
+        a.run()
+        text = a.report()
+    except Exception as e:
+        a.holds.append(f"the check itself failed: {e}")
+        text = a.report()
+    verdict = a.verdict()
+    if not os.path.exists(TESTED):
+        if not staged_here():
+            stage({"time": now().isoformat(), "test": True, "packages": []})
+        text += ("\nnot staged yet: the next boot first tests offline-update mode, installing nothing, "
+                 "and upgrades stage only after that test passes")
+    elif verdict == "upgrade":
+        try:
+            n = download(a)
+            stage({"time": now().isoformat(), "score": a.score, "fingerprint": fingerprint(),
+                   "pacman_conf": a.conf["pacman_conf"],
+                   "packages": [f"{p['name']} {p['old'] or '(new)'} -> {p['new']}" for p in a.pending]},
+                  a.dbdir)
+            text += (f"\nstaged: {n} packages downloaded; they install at the next boot, before the "
+                     "login screen, and the machine reboots once more after")
+        except Exception as e:
+            unstage()
+            verdict = "hold"
+            text += f"\nnot staged, so nothing installs: {e}"
+    elif unstage():
+        text += "\nthe upgrade an earlier check staged is withdrawn, so the next boot installs nothing"
+    log("check", text)
+    write_file(os.path.join(STATE_DIR, "last.txt"), text + "\n")
+    write_file(os.path.join(STATE_DIR, "last.json"),
+               json.dumps({**a.as_json(), "verdict": verdict}, indent=1, default=str))
+
+
+def plymouth(text):
+    if shutil.which("plymouth") and sh(["plymouth", "--ping"]).returncode == 0:
+        sh(["plymouth", "display-message", f"--text={text}"])
+
+
+def cmd_install(args):
+    need_root("install")
+    if not staged_here():
+        return
+    os.unlink(UPDATE_LINK)
+    lines = [f"arch-autoupdate install {now().astimezone():%Y-%m-%d %H:%M %Z}"]
+    try:
+        with open(os.path.join(STAGE_DIR, "staged.json")) as f:
+            meta = json.load(f)
+        if meta.get("test"):
+            plymouth("arch-autoupdate: offline-update test, installing nothing")
+            snap = sh(["snapper", "-c", "root", "list", "--columns", "number"])
+            lines.append("test boot into offline-update mode: reached the install step")
+            if snap.returncode == 0:
+                lines.append("snapper over D-Bus: works, so upgrades stage from the next check on")
+                write_file(TESTED, now().isoformat() + "\n")
+            else:
+                lines.append("FAILED: snapper over D-Bus: " + snap.stderr.strip())
+        elif fingerprint() != meta["fingerprint"]:
+            lines.append("skipped: the installed packages changed after the check, so the next check "
+                         "scores the upgrade again")
+        else:
+            for f in os.listdir(os.path.join(STAGE_DIR, "sync")):
+                shutil.copy2(os.path.join(STAGE_DIR, "sync", f), os.path.join("/var/lib/pacman/sync", f))
+            conf = meta["pacman_conf"]
+            n = len(meta["packages"])
+            plymouth(f"Installing {n} updates, do not power off")
+            keyrings = [p.split()[0] for p in meta["packages"] if p.split()[0].endswith("-keyring")]
+            steps = ([["pacman", "-S", "--noconfirm", "--needed", "--config", conf] + keyrings] if keyrings else [])
+            steps.append(["pacman", "-Su", "--noconfirm", "--config", conf])
+            for cmd in steps:
+                lines.append("$ " + " ".join(cmd))
+                with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                      env=dict(os.environ, LC_ALL="C")) as proc:
+                    for l in proc.stdout:
+                        print(l, end="", flush=True)
+                        lines.append(l.rstrip("\n"))
+                if proc.returncode:
+                    lines.append(f"FAILED with exit code {proc.returncode}; the snapper snapshot taken "
+                                 "before the transaction is in the Limine boot menu")
+                    break
+            else:
+                lines.append(f"installed: {n} packages")
+    except Exception as e:
+        lines.append(f"FAILED: {e}")
+    finally:
+        shutil.rmtree(STAGE_DIR, ignore_errors=True)
+    text = "\n".join(lines)
+    log("install", text)
+    summary = [l for l in lines if l.startswith(("arch-autoupdate", "test", "snapper", "skipped",
+                                                    "installed", "FAILED"))]
+    write_file(os.path.join(STATE_DIR, "last-install.txt"), "\n".join(summary) + "\n")
+    plymouth("arch-autoupdate: done, rebooting")
+    sh(["systemctl", "reboot"])
+
+
+def cmd_test_boot(args):
+    need_root("test-boot")
+    stage({"time": now().isoformat(), "test": True, "packages": []})
+    print("staged a test: the next boot goes into offline-update mode, installs nothing, logs the "
+          "result and reboots")
+
+
+def cmd_status(args):
+    for name, head, empty in (("last.txt", "", "no check yet"), ("last-install.txt", "last install:\n", "no install yet")):
+        try:
+            with open(os.path.join(STATE_DIR, name)) as f:
+                print(head + f.read(), end="")
+        except OSError:
+            print(empty)
+    if staged_here():
+        with open(os.path.join(STAGE_DIR, "staged.json")) as f:
+            meta = json.load(f)
+        print("staged for the next boot:", "a test of offline-update mode that installs nothing"
+              if meta.get("test") else f"{len(meta['packages'])} packages")
 
 
 def cmd_ack(args):
-    if os.geteuid():
-        sys.exit("ack writes to " + STATE_DIR + ": run it with sudo")
+    need_root("ack")
     os.makedirs(STATE_DIR, exist_ok=True)
     with open(os.path.join(STATE_DIR, "acked"), "a") as f:
         f.write(args.id + "\n")
@@ -624,11 +856,15 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="score the pending upgrade, change nothing")
     c.add_argument("--json", action="store_true")
-    sub.add_parser("status", help="print the last run's result")
-    k = sub.add_parser("ack", help="mark a news item as handled")
+    sub.add_parser("run", help="check, then download and stage the upgrade when it passes (root)")
+    sub.add_parser("install", help="install the staged upgrade in offline-update mode (root)")
+    sub.add_parser("test-boot", help="stage a test of offline-update mode that installs nothing (root)")
+    sub.add_parser("status", help="print the last check, what is staged and the last install")
+    k = sub.add_parser("ack", help="mark a news item as handled (root)")
     k.add_argument("id", help="the news item's id, as the hold names it")
     args = ap.parse_args()
-    {"check": cmd_check, "status": cmd_status, "ack": cmd_ack}[args.cmd](args)
+    {"check": cmd_check, "run": cmd_run, "install": cmd_install, "test-boot": cmd_test_boot,
+     "status": cmd_status, "ack": cmd_ack}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,45 @@
+# arch-autoupdate
+
+Upgrades this CachyOS desktop on its own when fixed rules, with no language model, score the
+pending pacman upgrade high enough. It replaces a Claude session vetting each `pacman -Syu` by hand.
+
+## How it runs
+
+| When | What |
+|---|---|
+| 15 min after boot, then every 6 h, or when you type `update` | `arch-autoupdate run` scores the pending list from 0 to 100 |
+| Score 70 or more and no hold | downloads the packages and stages them in `/system-update` |
+| Score under 70, or a hold | stages nothing and writes the reason |
+| Next boot after a stage | systemd's offline-update mode installs exactly the checked packages before the login screen, then reboots |
+| Very first stage | a test boot that installs nothing; upgrades stage only after it passes |
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `update` | runs the check now, without a password, and prints the result |
+| `arch-autoupdate check` | dry run: scores the pending upgrade, changes nothing |
+| `arch-autoupdate status` | last check, what is staged, last install |
+| `sudo arch-autoupdate ack <id>` | marks a news item as handled after you did what it asks |
+
+## Rules
+
+Holds, each of which stops the upgrade whatever the score: pacman's dry run fails, `pacman.conf`
+lacks the x86_64_v4 architecture, Arch or CachyOS news since the last full upgrade asks for manual
+intervention, a program pacman does not upgrade would lose a library it links, low space on `/` or
+the ESP (EFI system partition), no snapper with snap-pac.
+
+Points off: kernel, NVIDIA, mesa, glibc, systemd, bootloader, Plasma, Qt, python and pacman updates
+by the size of the version jump, shrinking as the build ages; open bug reports against the new
+versions that can apply to this machine's hardware and setup; recent news naming a pending package;
+a local build that a repo build replaces. Weights are at the top of `arch-autoupdate`, the
+threshold in `/etc/arch-autoupdate.conf`.
+
+## Install or update
+
+```bash
+sudo bash ~/Projects/arch-autoupdate/install.sh
+```
+
+Logs are in `/var/log/arch-autoupdate`. To undo an upgrade, boot the snapper snapshot taken before
+it from the Limine boot menu.

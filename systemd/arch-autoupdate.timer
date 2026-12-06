@@ -1,0 +1,9 @@
+[Unit]
+Description=Run arch-autoupdate 15 minutes after boot and every 6 hours after that
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
