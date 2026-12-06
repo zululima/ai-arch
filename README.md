@@ -13,6 +13,7 @@ pending pacman upgrade high enough. It replaces a Claude session vetting each `p
 | Next boot after a stage | systemd's offline-update mode installs exactly the checked packages before the login screen, then reboots |
 | Very first stage | a test boot that installs nothing; upgrades stage only after it passes |
 | Each check | updates system Flatpaks and installs the NVIDIA GL extension that matches the running driver |
+| First terminal after an install or Flatpak update | prints what changed, then any hold that waits on you (`shell/arch-autoupdate.bash`, sourced by `~/.bashrc`) |
 | A check with no repo upgrade pending | builds AUR updates from plain `git clone`s of aur.archlinux.org and stages them for the next boot |
 
 ## Commands

@@ -34,9 +34,14 @@ STATE_DIR = "/var/lib/arch-autoupdate"
 LOG_DIR = "/var/log/arch-autoupdate"
 STAGE_DIR = os.path.join(STATE_DIR, "staged")
 TESTED = os.path.join(STATE_DIR, "offline-mode-tested")
-# read by ~/.config/fish/conf.d/arch-autoupdate.fish, one line per thing that needs Akira
+# read by shell/arch-autoupdate.bash, one line per thing that needs Akira
 ATTENTION_CHECK = os.path.join(STATE_DIR, "attention-check.txt")
 ATTENTION_INSTALL = os.path.join(STATE_DIR, "attention-install.txt")
+# one file per install or Flatpak update, which the shell prints once in the next terminal
+UPDATED_DIR = os.path.join(STATE_DIR, "updated")
+MAIN_PACKAGE = {"kernel": "linux-cachyos", "nvidia": "nvidia-utils", "firmware": "linux-firmware",
+                "mesa": "mesa", "libc": "glibc", "systemd": "systemd", "boot": "limine",
+                "plasma": "plasma-workspace", "qt": "qt6-base", "python": "python", "pacman": "pacman"}
 AUR_URL = "https://aur.archlinux.org"
 AUR_DIR = os.path.join(STATE_DIR, "aur")
 AUR_PKGS = os.path.join(STATE_DIR, "aur-pkgs")
@@ -897,6 +902,10 @@ def flatpak_update():
     done = [l.strip() for l in p.stdout.splitlines() if re.match(r"\s*(Updating|Installing) ", l)]
     lines.append(f"Flatpak: {len(done)} refs updated" if p.returncode == 0 else
                  "Flatpak: flatpak update failed: " + " ".join(p.stderr.split())[:300])
+    if done and p.returncode == 0:
+        names = sorted({d.split()[1].split("/")[0] for d in done if len(d.split()) > 1})
+        note_updated([f"arch-autoupdate updated {len(names)} Flatpaks at "
+                      f"{now().astimezone():%Y-%m-%d %H:%M}: {', '.join(names)}"])
     try:
         with open("/sys/module/nvidia/version") as f:
             ver = f.read().strip()
@@ -989,6 +998,45 @@ def attention(path, items):
         os.unlink(path)
 
 
+def note_updated(lines):
+    write_file(os.path.join(UPDATED_DIR, f"{now().astimezone():%Y-%m-%d-%H%M%S}.txt"), "\n".join(lines) + "\n")
+    old = sorted(os.listdir(UPDATED_DIR))[:-30]
+    for f in old:
+        os.unlink(os.path.join(UPDATED_DIR, f))
+
+
+def install_summary(meta, output):
+    """What a terminal shows after an install: the risky categories, big jumps, AUR and .pacnew files."""
+    rows = [p.split() for p in meta["packages"]]
+    bycat, majors, shown = {}, [], set()
+    for r in rows:
+        if len(r) == 4:
+            cat = category(r[0])
+            if cat:
+                bycat.setdefault(cat, []).append(r)
+    out = [f"arch-autoupdate installed {len(rows)} packages at the boot of "
+           f"{now().astimezone():%Y-%m-%d %H:%M}:"]
+    for cat, rs in sorted(bycat.items()):
+        main = next((r for r in rs if r[0] == MAIN_PACKAGE.get(cat)), rs[0])
+        shown.update(r[0] for r in rs)
+        out.append(f"  {cat}: {main[0]} {main[1]} -> {main[3]}"
+                   + (f" and {len(rs) - 1} more" if len(rs) > 1 else ""))
+    for r in rows:
+        if (len(r) == 4 and r[0] not in shown and r[1] != "(new)" and jump(r[1], r[3]) == "major"
+                and upstream_nums(r[1])[1][:1] < [1000]):
+            majors.append(f"{r[0]} {r[1]} -> {r[3]}")
+    majors.sort()
+    if majors:
+        out.append(f"  major versions: {', '.join(majors[:8])}" + (f" and {len(majors) - 8} more" if len(majors) > 8 else ""))
+    for b in meta.get("aur", []):
+        out.append(f"  AUR: {', '.join(os.path.basename(f).rsplit('-', 3)[0] for f in b['files'])}")
+    pacnew = re.findall(r"installed as (\S+\.pacnew)", output)
+    if pacnew:
+        out.append(f"  new config versions to merge: {' '.join(pacnew)}")
+    out.append(f"  full list: the newest install log in {LOG_DIR}")
+    return out
+
+
 def plymouth(text):
     if shutil.which("plymouth") and sh(["plymouth", "--ping"]).returncode == 0:
         sh(["plymouth", "display-message", f"--text={text}"])
@@ -1042,6 +1090,10 @@ def cmd_install(args):
                     break
             else:
                 lines.append(f"installed: {n} repo packages, {len(aur_files)} AUR packages")
+                try:
+                    note_updated(install_summary(meta, "\n".join(lines)))
+                except Exception as e:
+                    lines.append(f"summary for the terminal failed: {e}")
                 for b in meta.get("aur", []):
                     write_file(os.path.join(AUR_DIR, f"{b['base']}.built"), b["commit"] + "\n")
                     for f in b["files"]:
