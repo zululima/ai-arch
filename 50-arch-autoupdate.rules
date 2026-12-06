@@ -1,0 +1,9 @@
+// Lets akira start the updater's service without a password, and nothing else.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "arch-autoupdate.service" &&
+        action.lookup("verb") == "start" &&
+        subject.user == "akira") {
+        return polkit.Result.YES;
+    }
+});

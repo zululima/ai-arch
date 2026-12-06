@@ -1,0 +1,4 @@
+#!/bin/bash
+# Runs the root updater now, the same run its timer starts after each boot.
+systemctl start --wait arch-autoupdate.service
+exec /usr/local/bin/arch-autoupdate status
