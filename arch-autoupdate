@@ -30,6 +30,9 @@ STATE_DIR = "/var/lib/arch-autoupdate"
 LOG_DIR = "/var/log/arch-autoupdate"
 STAGE_DIR = os.path.join(STATE_DIR, "staged")
 TESTED = os.path.join(STATE_DIR, "offline-mode-tested")
+# read by ~/.config/fish/conf.d/arch-autoupdate.fish, one line per thing that needs Akira
+ATTENTION_CHECK = os.path.join(STATE_DIR, "attention-check.txt")
+ATTENTION_INSTALL = os.path.join(STATE_DIR, "attention-install.txt")
 UPDATE_LINK = "/system-update"
 PACMAN_LOG = "/var/log/pacman.log"
 USER_AGENT = "arch-autoupdate/1 (+https://archlinux.org)"
@@ -215,14 +218,17 @@ class Assessment:
         self.dbdir = dbdir
         self.acked = acked
         self.holds = []      # reasons that stop the upgrade whatever the score
+        self.passing = set() # holds that clear without Akira, such as a feed that did not answer
         self.points = []     # (points, rule, detail)
         self.notes = []      # facts listed without points
         self.pending = []    # dicts: name, old, new, repo, base, built, size
         self.news = []
         self.since = None
 
-    def hold(self, msg):
+    def hold(self, msg, needs_you=True):
         self.holds.append(msg)
+        if not needs_you:
+            self.passing.add(msg)
 
     def take(self, pts, rule, detail):
         if pts:
@@ -425,7 +431,7 @@ class Assessment:
             try:
                 root = ET.fromstring(fetch(url))
             except Exception as e:
-                self.hold(f"cannot read {source} news ({url}): {e}")
+                self.hold(f"cannot read {source} news ({url}): {e}", needs_you=False)
                 continue
             for it in root.iter("item"):
                 title = html.unescape(it.findtext("title") or "")
@@ -442,7 +448,7 @@ class Assessment:
                     try:
                         body += " " + html_text(fetch(link))
                     except Exception as e:
-                        self.hold(f"cannot read {source} news page {link}: {e}")
+                        self.hold(f"cannot read {source} news page {link}: {e}", needs_you=False)
                 text = f"{title} {body}"
                 item = {"source": source, "title": title, "link": link, "id": guid,
                         "date": pub.isoformat(), "acked": guid in self.acked}
@@ -579,7 +585,7 @@ class Assessment:
         if not (os.path.exists("/etc/snapper/configs/root") and sh(["pacman", "-Q", "snap-pac"]).returncode == 0):
             self.hold("no snapper root config with snap-pac, so the upgrade would run without a snapshot")
         if os.path.exists("/var/lib/pacman/db.lck"):
-            self.hold("another pacman transaction holds /var/lib/pacman/db.lck")
+            self.hold("another pacman transaction holds /var/lib/pacman/db.lck", needs_you=False)
         pacnew = sh(["find", "/etc", "-name", "*.pacnew", "-o", "-name", "*.pacsave"]).stdout.split()
         if pacnew:
             self.notes.append(f"{len(pacnew)} .pacnew/.pacsave files wait in /etc: {' '.join(sorted(pacnew))}")
@@ -732,7 +738,7 @@ def cmd_run(args):
         a.run()
         text = a.report()
     except Exception as e:
-        a.holds.append(f"the check itself failed: {e}")
+        a.hold(f"the check itself failed: {e}")
         text = a.report()
     verdict = a.verdict()
     if not os.path.exists(TESTED):
@@ -756,9 +762,17 @@ def cmd_run(args):
     elif unstage():
         text += "\nthe upgrade an earlier check staged is withdrawn, so the next boot installs nothing"
     log("check", text)
+    attention(ATTENTION_CHECK, [h for h in a.holds if h not in a.passing])
     write_file(os.path.join(STATE_DIR, "last.txt"), text + "\n")
     write_file(os.path.join(STATE_DIR, "last.json"),
                json.dumps({**a.as_json(), "verdict": verdict}, indent=1, default=str))
+
+
+def attention(path, items):
+    if items:
+        write_file(path, "".join(f"arch-autoupdate needs you: {i} (arch-autoupdate status)\n" for i in items))
+    elif os.path.exists(path):
+        os.unlink(path)
 
 
 def plymouth(text):
@@ -818,6 +832,7 @@ def cmd_install(args):
     summary = [l for l in lines if l.startswith(("arch-autoupdate", "test", "snapper", "skipped",
                                                     "installed", "FAILED"))]
     write_file(os.path.join(STATE_DIR, "last-install.txt"), "\n".join(summary) + "\n")
+    attention(ATTENTION_INSTALL, [l for l in summary if l.startswith("FAILED")])
     plymouth("arch-autoupdate: done, rebooting")
     sh(["systemctl", "reboot"])
 
