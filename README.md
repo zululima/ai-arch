@@ -12,6 +12,8 @@ pending pacman upgrade high enough. It replaces a Claude session vetting each `p
 | Score under 70, or a hold | stages nothing and writes the reason |
 | Next boot after a stage | systemd's offline-update mode installs exactly the checked packages before the login screen, then reboots |
 | Very first stage | a test boot that installs nothing; upgrades stage only after it passes |
+| Each check | updates system Flatpaks and installs the NVIDIA GL extension that matches the running driver |
+| A check with no repo upgrade pending | builds AUR updates from plain `git clone`s of aur.archlinux.org and stages them for the next boot |
 
 ## Commands
 
@@ -21,6 +23,7 @@ pending pacman upgrade high enough. It replaces a Claude session vetting each `p
 | `arch-autoupdate check` | dry run: scores the pending upgrade, changes nothing |
 | `arch-autoupdate status` | last check, what is staged, last install |
 | `sudo arch-autoupdate ack <id>` | marks a news item as handled after you did what it asks |
+| `sudo arch-autoupdate aur-approve <base>` | lets an AUR change you have read build |
 
 ## Rules
 
@@ -32,8 +35,14 @@ the ESP (EFI system partition), no snapper with snap-pac.
 Points off: kernel, NVIDIA, mesa, glibc, systemd, bootloader, Plasma, Qt, python and pacman updates
 by the size of the version jump, shrinking as the build ages; open bug reports against the new
 versions that can apply to this machine's hardware and setup; recent news naming a pending package;
-a local build that a repo build replaces. Weights are at the top of `arch-autoupdate`, the
-threshold in `/etc/arch-autoupdate.conf`.
+a local build that a repo build replaces.
+
+AUR: an update builds on its own only when its PKGBUILD and .SRCINFO change in nothing but the
+version and checksums since the commit the installed build came from. Anything else, such as a new
+file, dependency, maintainer or build step, waits for you to read the diff the hold names. Builds
+run with `makepkg` as the `aurbuild` user, with `/home` hidden.
+
+Weights are at the top of `arch-autoupdate`, the threshold in `/etc/arch-autoupdate.conf`.
 
 ## Install or update
 

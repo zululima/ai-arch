@@ -22,7 +22,15 @@ ln -sfn ../arch-autoupdate-install.service \
   /etc/systemd/system/system-update.target.wants/arch-autoupdate-install.service
 install -Dm644 "$src/50-arch-autoupdate.rules" /etc/polkit-1/rules.d/50-arch-autoupdate.rules
 
+# AUR packages build as this user, in a sandbox that hides /home
+install -Dm644 "$src/sysusers.conf" /etc/sysusers.d/arch-autoupdate.conf
+systemd-sysusers /etc/sysusers.d/arch-autoupdate.conf
+install -d -o aurbuild -g aurbuild /var/lib/arch-autoupdate-build
+
 systemctl daemon-reload
+echo "AUR sandbox test, keeps nothing:"
+/usr/local/bin/arch-autoupdate aur-test libdeep_filter_ladspa-bin
+
 # the timer's 15 minutes after boot are past, so enabling it starts the first check at once
 systemctl enable --now arch-autoupdate.timer
 systemctl start --wait arch-autoupdate.service
