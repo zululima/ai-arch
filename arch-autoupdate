@@ -1033,6 +1033,11 @@ def install_summary(meta, output):
     pacnew = re.findall(r"installed as (\S+\.pacnew)", output)
     if pacnew:
         out.append(f"  new config versions to merge: {' '.join(pacnew)}")
+    warns = [l[len("warning: "):] for l in output.splitlines() if l.startswith("warning: ")
+             and "installed as" not in l and "is newer than" not in l]
+    if warns:
+        out.append(f"  pacman warnings to look at: {'; '.join(warns[:3])}"
+                   + (f" and {len(warns) - 3} more" if len(warns) > 3 else ""))
     out.append(f"  full list: the newest install log in {LOG_DIR}")
     return out
 
