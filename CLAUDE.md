@@ -2,8 +2,9 @@
 
 - Dry run, no root: `./arch-autoupdate check` (reads `/etc/arch-autoupdate.conf`, or the file
   `ARCH_AUTOUPDATE_CONF` names).
-- Syntax check after an edit: `python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' arch-autoupdate`
-  and `bash -n install.sh update`.
+- Check after an edit: `python3 -m unittest discover -s tests` and `bash -n install.sh update`.
+  `githooks/pre-commit` runs both before each commit, with `core.hooksPath` set to `githooks` in
+  the checkout. A change to a rule comes with a test that fails without it.
 - The installed copy is `/usr/local/bin/arch-autoupdate`, root-owned, so a change reaches the timer
   only through `sudo bash install.sh`, which the cachyos skill's sudo run rules cover. A change to
   `arch-autoupdate` goes into that turn's sudo script, and no reply calls it live before

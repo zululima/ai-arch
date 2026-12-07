@@ -1,0 +1,412 @@
+import datetime as dt
+import importlib.machinery
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader(
+    "arch_autoupdate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "arch-autoupdate"))
+aa = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
+_loader.exec_module(aa)
+
+NOW = dt.datetime(2026, 12, 7, 12, 0, tzinfo=dt.timezone.utc)
+CONF = {"threshold": "70", "news_days": "7", "stale_days": "30"}
+
+
+def pkg(name, old, new, days_ago=1.0, repo="extra", base=None):
+    return {"name": name, "old": old, "new": new, "repo": repo, "base": base or name,
+            "built": NOW - dt.timedelta(days=days_ago), "size": 0}
+
+
+def assessment(pending=(), acked=()):
+    a = aa.Assessment(CONF, "/nonexistent", set(acked))
+    a.pending = list(pending)
+    return a
+
+
+class FrozenTime(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(aa, "now", return_value=NOW)
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class Versions(unittest.TestCase):
+    def test_upstream_nums_drop_epoch_pkgrel_and_vcs_suffix(self):
+        self.assertEqual(aa.upstream_nums("1:6.12.3-2"), ("6.12.3", [6, 12, 3]))
+        self.assertEqual(aa.upstream_nums("2.41+r5+g1234abc-1"), ("2.41", [2, 41]))
+        self.assertEqual(aa.upstream_nums("1.2.3.r10.gabcdef-1"), ("1.2.3", [1, 2, 3]))
+
+    def test_jump_sizes(self):
+        self.assertEqual(aa.jump("6.17.9-1", "7.0.1-1"), "major")
+        self.assertEqual(aa.jump("6.17.9-1", "6.18.0-1"), "minor")
+        self.assertEqual(aa.jump("580.95.05-1", "580.105.08-1"), "minor")
+        self.assertEqual(aa.jump("6.17.1-1", "6.17.2-1"), "patch")
+        self.assertEqual(aa.jump("6.17.1-1", "6.17.1-2"), "rebuild")
+
+    def test_vcs_build_of_the_same_release_is_a_patch(self):
+        self.assertEqual(aa.jump("1.2.3+r5+gaaa-1", "1.2.3+r7+gbbb-1"), "patch")
+
+    def test_age_factor_shrinks_with_age(self):
+        self.assertEqual([aa.age_factor(d) for d in (0, 1.9, 2, 6.9, 7, 100)],
+                         [1.0, 1.0, 0.5, 0.5, 0.25, 0.25])
+
+
+class Categories(unittest.TestCase):
+    def test_risky_packages(self):
+        cases = {
+            "linux-cachyos": "kernel", "linux-cachyos-headers": "kernel", "linux-lts": "kernel",
+            "linux-firmware-nvidia": "firmware", "nvidia-utils": "nvidia", "lib32-nvidia-utils": "nvidia",
+            "mesa": "mesa", "lib32-mesa": "mesa", "vulkan-radeon": "mesa", "glibc": "libc",
+            "gcc-libs": "libc", "systemd-libs": "systemd", "limine": "boot", "mkinitcpio": "boot",
+            "kwin": "plasma", "kf6-kio": "plasma", "qt6-base": "qt", "python": "python",
+            "pacman": "pacman",
+        }
+        self.assertEqual({n: aa.category(n) for n in cases}, cases)
+
+    def test_ordinary_packages_have_no_category(self):
+        for n in ("firefox", "python-requests", "linux-api-headers", "pacman-contrib", "qtcreator"):
+            self.assertIsNone(aa.category(n), n)
+
+
+class Parsing(unittest.TestCase):
+    def test_parse_built_reads_pacman_dates_in_utc(self):
+        self.assertEqual(aa.parse_built("Sat Dec  6 09:31:00 2025"),
+                         dt.datetime(2025, 12, 6, 9, 31, tzinfo=dt.timezone.utc))
+
+    def test_parse_info_splits_records_and_joins_wrapped_lines(self):
+        text = ("Name            : foo\nVersion         : 1.0-1\nDepends On      : a  b\n"
+                "                  c\n\nName            : bar\nVersion         : 2.0-1\n")
+        self.assertEqual(aa.parse_info(text), [
+            {"Name": "foo", "Version": "1.0-1", "Depends On": "a  b c"},
+            {"Name": "bar", "Version": "2.0-1"},
+        ])
+
+    def test_srcinfo_version(self):
+        text = "pkgbase = foo\n\tpkgver = 1.2.3\n\tpkgrel = 2\n\tepoch = 1\n\npkgname = foo\n\tpkgver = 9.9\n"
+        self.assertEqual(aa.srcinfo_version(text), ("1:1.2.3-2", "1.2.3"))
+        self.assertEqual(aa.srcinfo_version("pkgbase = foo\n\tpkgver = 0.5\n"), ("0.5-1", "0.5"))
+        self.assertEqual(aa.srcinfo_version("pkgbase = foo\n"), (None, None))
+
+    def test_last_full_upgrade_takes_the_last_completed_one(self):
+        log = "\n".join([
+            "[2026-12-01T10:00:00+0200] [PACMAN] Running 'pacman -Syu'",
+            "[2026-12-01T10:00:01+0200] [PACMAN] starting full system upgrade",
+            "[2026-12-01T10:05:00+0200] [ALPM] transaction completed",
+            "[2026-12-03T10:00:00+0200] [PACMAN] Running 'pacman -Syu'",
+            "[2026-12-03T10:00:01+0200] [PACMAN] starting full system upgrade",
+            "[2026-12-03T10:00:02+0200] [PACMAN] Running 'pacman -S foo'",
+            "[2026-12-03T10:01:00+0200] [ALPM] transaction completed",
+            "[2026-12-04T10:00:01+0200] [PACMAN] starting full system upgrade",
+        ]) + "\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".log") as f:
+            f.write(log)
+            f.flush()
+            with mock.patch.object(aa, "PACMAN_LOG", f.name):
+                self.assertEqual(aa.last_full_upgrade(),
+                                 dt.datetime(2026, 12, 1, 8, 0, 1, tzinfo=dt.timezone.utc))
+
+    def test_no_completed_upgrade_gives_none(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".log") as f:
+            f.write("[2026-12-04T10:00:01+0200] [PACMAN] starting full system upgrade\n")
+            f.flush()
+            with mock.patch.object(aa, "PACMAN_LOG", f.name):
+                self.assertIsNone(aa.last_full_upgrade())
+
+
+class ScoreAndVerdict(unittest.TestCase):
+    def test_nothing_pending(self):
+        self.assertEqual(assessment().verdict(), "nothing")
+
+    def test_threshold_is_inclusive(self):
+        a = assessment([pkg("foo", "1-1", "2-1")])
+        a.take(30, "rule", "detail")
+        self.assertEqual((a.score, a.verdict()), (70, "upgrade"))
+        a.take(1, "rule", "detail")
+        self.assertEqual((a.score, a.verdict()), (69, "hold"))
+
+    def test_score_never_drops_below_zero(self):
+        a = assessment([pkg("foo", "1-1", "2-1")])
+        a.take(150, "rule", "detail")
+        self.assertEqual(a.score, 0)
+
+    def test_any_hold_stops_a_full_score(self):
+        a = assessment([pkg("foo", "1-1", "2-1")])
+        a.hold("feed down", needs_you=False)
+        self.assertEqual((a.score, a.verdict()), (100, "hold"))
+        self.assertIn("feed down", a.passing)
+
+    def test_take_each_stops_at_the_cap_and_notes_the_rest(self):
+        a = assessment()
+        a.take_each(10, 25, "issue", ["a", "b", "c", "d"])
+        self.assertEqual([p for p, _, _ in a.points], [10, 10, 5])
+        self.assertEqual(a.notes, ["issue (over the cap): d"])
+
+
+class Jumps(FrozenTime):
+    def test_highest_jump_per_category_counts_with_its_age(self):
+        a = assessment([
+            pkg("linux-cachyos", "6.17.1-1", "6.17.2-1", days_ago=1),
+            pkg("linux-cachyos-headers", "6.17.1-1", "6.17.2-1", days_ago=1),
+            pkg("nvidia-utils", "580.95.05-1", "590.44.01-1", days_ago=3),
+            pkg("firefox", "140.0-1", "141.0-1"),
+            pkg("glibc", None, "2.42-1"),
+        ])
+        a.rule_jumps()
+        self.assertEqual([(p, r) for p, r, _ in a.points], [(6, "kernel patch"), (15.0, "nvidia major")])
+        self.assertEqual((a.score, a.verdict()), (79, "upgrade"))
+
+    def test_fresh_desktop_major_holds(self):
+        a = assessment([
+            pkg("plasma-workspace", "6.5.4-1", "7.0.0-1", days_ago=0.5),
+            pkg("linux-cachyos", "6.17.9-1", "6.18.0-1", days_ago=0.5),
+        ])
+        a.rule_jumps()
+        self.assertEqual((a.score, a.verdict()), (40, "hold"))
+
+    def test_the_same_major_ten_days_old_passes(self):
+        a = assessment([pkg("plasma-workspace", "6.5.4-1", "7.0.0-1", days_ago=10)])
+        a.rule_jumps()
+        self.assertEqual((a.score, a.verdict()), (90, "upgrade"))
+
+
+def rss(*items):
+    body = "".join(
+        f"<item><title>{t}</title><link>{l}</link><guid>{g}</guid>"
+        f"<pubDate>{d:%a, %d %b %Y %H:%M:%S +0000}</pubDate><description>{desc}</description></item>"
+        for t, l, g, d, desc in items)
+    return f"<rss><channel>{body}</channel></rss>"
+
+
+class News(FrozenTime):
+    SINCE = NOW - dt.timedelta(days=5)
+    ARCH, CACHY = (url for _, url, _ in aa.NEWS_FEEDS)
+
+    def run_news(self, arch_items=(), cachy_items=(), pages=None, acked=(), down=()):
+        feeds = {self.ARCH: rss(*arch_items), self.CACHY: rss(*cachy_items)}
+        pages = pages or {}
+
+        def fetch(url, timeout=30):
+            if url in down:
+                raise OSError("timed out")
+            if url in feeds:
+                return feeds[url]
+            return pages.get(url, "<html></html>")
+
+        a = assessment([pkg("mesa", "25.2.7-1", "25.3.0-1"), pkg("linux-cachyos", "6.17.1-1", "6.17.2-1")],
+                       acked=acked)
+        with mock.patch.object(aa, "fetch", side_effect=fetch):
+            a.rule_news(self.SINCE)
+        return a
+
+    def test_manual_intervention_holds_and_names_the_ack(self):
+        a = self.run_news([("foo 2.0 update requires manual intervention", "https://a/1", "g1",
+                            NOW - dt.timedelta(days=1), "")])
+        self.assertEqual(a.verdict(), "hold")
+        self.assertEqual(len(a.holds), 1)
+        self.assertIn("arch-autoupdate ack 'g1'", a.holds[0])
+        self.assertNotIn(a.holds[0], a.passing)
+
+    def test_acked_item_no_longer_holds(self):
+        a = self.run_news([("foo 2.0 update requires manual intervention", "https://a/1", "g1",
+                            NOW - dt.timedelta(days=1), "")], acked={"g1"})
+        self.assertEqual(a.holds, [])
+        self.assertTrue(any("(acknowledged)" in n for n in a.notes))
+
+    def test_news_from_before_the_last_upgrade_is_ignored(self):
+        a = self.run_news([("glibc requires manual intervention", "https://a/1", "g1",
+                            self.SINCE - dt.timedelta(hours=1), "")])
+        self.assertEqual((a.holds, a.news), ([], []))
+
+    def test_manual_intervention_on_the_cachyos_page_body_holds(self):
+        a = self.run_news(cachy_items=[("Release notes", "https://c/1", "c1", NOW - dt.timedelta(days=1),
+                                        "short summary")],
+                          pages={"https://c/1": "<p>Action required: rebuild your initramfs</p>"})
+        self.assertEqual(len(a.holds), 1)
+
+    def test_recent_news_naming_pending_packages_costs_points_up_to_the_cap(self):
+        items = [(f"mesa note {i}", f"https://a/{i}", f"g{i}", NOW - dt.timedelta(days=1), "") for i in range(4)]
+        a = self.run_news(items)
+        self.assertEqual([p for p, _, _ in a.points], [5, 5, 5])
+        self.assertEqual(a.score, 85)
+
+    def test_a_longer_name_does_not_count_for_a_pending_package(self):
+        a = self.run_news([("lib32-mesa and mesa-utils news", "https://a/1", "g1", NOW - dt.timedelta(days=1), "")])
+        self.assertEqual(a.points, [])
+
+    def test_a_feed_that_does_not_answer_holds_without_needing_you(self):
+        a = self.run_news(down={self.CACHY})
+        self.assertEqual(a.verdict(), "hold")
+        self.assertEqual(a.holds, list(a.passing))
+
+    def test_no_completed_upgrade_holds(self):
+        a = assessment([pkg("mesa", "25.2.7-1", "25.3.0-1")])
+        a.rule_news(None)
+        self.assertEqual(a.verdict(), "hold")
+
+
+FACTS = {"amd": False, "intel_gpu": False, "tpm_unlock": False, "secure_boot": False,
+         "modules": {"mt7921e", "nvidia_drm"}, "loaded": {"nvidia_drm"}}
+
+
+class Issues(FrozenTime):
+    def test_skip_reasons(self):
+        a = assessment()
+        self.assertEqual(a.issue_skip_reason("amdgpu: black screen on resume", FACTS),
+                         "AMD hardware, this machine has none")
+        self.assertEqual(a.issue_skip_reason("Secure Boot fails with shim", FACTS),
+                         "Secure Boot, which is off here")
+        self.assertEqual(a.issue_skip_reason("Kernel panic with mt7921e on resume", FACTS),
+                         "driver mt7921e, not loaded here")
+        self.assertIsNone(a.issue_skip_reason("nvidia_drm modeset hangs", FACTS))
+        self.assertIsNone(a.issue_skip_reason("Black screen after upgrade", FACTS))
+        self.assertIsNone(a.issue_skip_reason("amdgpu: black screen", dict(FACTS, amd=True)))
+
+    def test_issue_title_filter(self):
+        for t in ("Update to 25.3.1", "[Feature] add a flag", "Please bump to 6.18", "Package is out-of-date"):
+            self.assertTrue(aa.ISSUE_SKIP_RE.search(t), t)
+        for t in ("Black screen after update", "Crash in vkcube"):
+            self.assertFalse(aa.ISSUE_SKIP_RE.search(t), t)
+
+    def test_open_issues_against_the_new_versions_cost_points(self):
+        arch = [{"title": "Crash in vkcube", "web_url": "https://g/1"},
+                {"title": "Update to 25.3.1", "web_url": "https://g/2"},
+                {"title": "amdgpu hang since 25.3", "web_url": "https://g/3"}]
+        cachy = [{"title": "6.17.2 black screen", "html_url": "https://h/1", "created_at": "2026-12-07T00:00:00Z"},
+                 {"title": "6.16 regression", "html_url": "https://h/2", "created_at": "2026-12-07T00:00:00Z"},
+                 {"title": "6.17.2 fix", "html_url": "https://h/3", "created_at": "2026-12-07T00:00:00Z",
+                  "pull_request": {}}]
+        urls = []
+
+        def fetch(url, timeout=30):
+            urls.append(url)
+            if "packages%2Fmesa/issues" in url:
+                return aa.json.dumps(arch)
+            if "CachyOS/linux-cachyos/issues" in url:
+                return aa.json.dumps(cachy)
+            raise AssertionError(f"unexpected fetch {url}")
+
+        a = assessment([
+            pkg("mesa", "25.2.7-1", "25.3.0-1", days_ago=1),
+            pkg("lib32-mesa", "25.2.7-1", "25.3.0-1", days_ago=1, repo="multilib", base="mesa"),
+            pkg("linux-cachyos", "6.17.1-1", "6.17.2-1", days_ago=1, repo="cachyos-v4"),
+            pkg("systemd", "258.1-1", "258.1-2", days_ago=1, repo="core"),
+        ])
+        with mock.patch.object(aa, "fetch", side_effect=fetch), \
+                mock.patch.object(aa.Assessment, "machine_facts", return_value=FACTS):
+            a.rule_upstream_issues()
+        self.assertEqual(len(urls), 2)
+        self.assertEqual([d.split(" http")[0] for _, _, d in a.points],
+                         ["mesa: Crash in vkcube", "linux-cachyos: 6.17.2 black screen"])
+        self.assertEqual(a.score, 80)
+        self.assertTrue(any("AMD hardware" in n for n in a.notes))
+
+
+class AurChanges(unittest.TestCase):
+    SUM_A, SUM_B = "a" * 64, "b" * 64
+
+    def pkgbuild(self, ver, rel=1, extra=""):
+        return (f"pkgname=foo\npkgver={ver}\npkgrel={rel}\n"
+                f"source=(\"https://example.org/foo-{ver}.tar.gz\" \"https://example.org/foo-{ver.replace('.', '_')}.patch\")\n"
+                f"sha256sums=('{self.SUM_A if ver == '1.2.3' else self.SUM_B}')\n{extra}")
+
+    def srcinfo(self, ver, rel=1):
+        return f"pkgbase = foo\n\tpkgver = {ver}\n\tpkgrel = {rel}\n\tsource = https://example.org/foo-{ver}.tar.gz\n"
+
+    def changes(self, old, new, extra_files=()):
+        files = {"old": old, "new": new}
+
+        def git(clone, *args):
+            if args[0] == "diff":
+                names = [n for n in ("PKGBUILD", ".SRCINFO") if old[n] != new[n]] + list(extra_files)
+                return SimpleNamespace(stdout="\n".join(names))
+            ref, name = args[1].split(":", 1)
+            return SimpleNamespace(stdout=files[ref][name])
+
+        with mock.patch.object(aa, "git", side_effect=git):
+            return aa.aur_changes("/clone", "old", "new")
+
+    def tree(self, ver, rel=1, extra=""):
+        return {"PKGBUILD": self.pkgbuild(ver, rel, extra), ".SRCINFO": self.srcinfo(ver, rel)}
+
+    def test_version_and_checksum_bump_is_plain(self):
+        self.assertEqual(self.changes(self.tree("1.2.3"), self.tree("1.3.0")), [])
+
+    def test_pkgrel_bump_is_plain(self):
+        self.assertEqual(self.changes(self.tree("1.2.3"), self.tree("1.2.3", rel=2)), [])
+
+    def test_a_new_install_script_needs_approval(self):
+        self.assertEqual(self.changes(self.tree("1.2.3"), self.tree("1.3.0", extra="install=foo.install\n")),
+                         ["PKGBUILD: +install=foo.install"])
+
+    def test_a_new_source_host_needs_approval(self):
+        new = self.tree("1.3.0")
+        new["PKGBUILD"] = new["PKGBUILD"].replace("example.org/foo-1.3.0", "elsewhere.example/foo-1.3.0")
+        self.assertTrue(self.changes(self.tree("1.2.3"), new))
+
+    def test_another_changed_file_needs_approval(self):
+        self.assertEqual(self.changes(self.tree("1.2.3"), self.tree("1.3.0"), extra_files=["foo.install"]),
+                         ["changed file foo.install"])
+
+
+class AurApproval(unittest.TestCase):
+    NEW = "f" * 40
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        os.makedirs(os.path.join(self.dir, "aur", "foo", ".git"))
+        for name, value in (("AUR_DIR", "aur"), ("AUR_PKGS", "pkgs"), ("AUR_BUILD", "build")):
+            p = mock.patch.object(aa, name, os.path.join(self.dir, value))
+            p.start()
+            self.addCleanup(p.stop)
+
+    def update(self, changes, approved=None):
+        if approved:
+            with open(os.path.join(self.dir, "aur", "foo.approved"), "w") as f:
+                f.write(approved + "\n")
+
+        def sh(args, **kw):
+            return SimpleNamespace(stdout="Build Date      : Sat Dec  6 09:31:00 2025\n" if args[1] == "-Qi" else "",
+                                   returncode=0)
+
+        u = aa.AurUpdates()
+        with mock.patch.object(aa, "sh", side_effect=sh), \
+                mock.patch.object(aa, "git", return_value=SimpleNamespace(stdout=self.NEW + "\n")), \
+                mock.patch.object(aa, "aur_baseline", return_value="0" * 40), \
+                mock.patch.object(aa, "aur_changes", return_value=changes), \
+                mock.patch.object(aa, "aur_build", return_value=[]) as build:
+            try:
+                u.update("foo", ["foo"], {"foo": "1.2.3-1"}, {"foo": {"Version": "1.3.0-1"}})
+            except RuntimeError as e:
+                return build.called, str(e)
+        return build.called, u.lines[0]
+
+    def test_plain_bump_builds(self):
+        built, line = self.update([])
+        self.assertTrue(built)
+        self.assertIn("a plain version bump", line)
+
+    def test_unapproved_change_does_not_build(self):
+        built, msg = self.update(["PKGBUILD: +install=foo.install"])
+        self.assertFalse(built)
+        self.assertIn("sudo arch-autoupdate aur-approve foo", msg)
+
+    def test_approval_of_an_older_commit_does_not_build(self):
+        built, _ = self.update(["PKGBUILD: +install=foo.install"], approved="e" * 40)
+        self.assertFalse(built)
+
+    def test_approval_of_this_commit_builds(self):
+        built, line = self.update(["PKGBUILD: +install=foo.install"], approved=self.NEW)
+        self.assertTrue(built)
+        self.assertIn("approved by hand", line)
+
+
+if __name__ == "__main__":
+    unittest.main()
