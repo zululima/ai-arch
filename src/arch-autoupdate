@@ -34,7 +34,7 @@ STATE_DIR = "/var/lib/arch-autoupdate"
 LOG_DIR = "/var/log/arch-autoupdate"
 STAGE_DIR = os.path.join(STATE_DIR, "staged")
 TESTED = os.path.join(STATE_DIR, "offline-mode-tested")
-# read by shell/arch-autoupdate.bash, one line per thing that needs Akira
+# read by shell/arch-autoupdate.bash, one line per thing that needs a person
 ATTENTION_CHECK = os.path.join(STATE_DIR, "attention-check.txt")
 ATTENTION_INSTALL = os.path.join(STATE_DIR, "attention-install.txt")
 # one file per install or Flatpak update, which the shell prints once in the next terminal
@@ -240,7 +240,7 @@ class Assessment:
         self.dbdir = dbdir
         self.acked = acked
         self.holds = []      # reasons that stop the upgrade whatever the score
-        self.passing = set() # holds that clear without Akira, such as a feed that did not answer
+        self.passing = set() # holds that clear without a person, such as a feed that did not answer
         self.points = []     # (points, rule, detail)
         self.notes = []      # facts listed without points
         self.pending = []    # dicts: name, old, new, repo, base, built, size
@@ -829,7 +829,7 @@ def aur_build(base, clone, commit):
 
 class AurUpdates:
     """Update foreign packages from plain AUR git clones; a change beyond a version bump waits for
-    Akira to read it and run aur-approve."""
+    a person to read it and run aur-approve."""
 
     def __init__(self):
         self.lines, self.needs_you, self.built = [], [], []

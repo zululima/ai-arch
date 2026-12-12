@@ -1,56 +1,12 @@
+<p align="center">
+  <img src="src/assets/banner.png" alt="arch-autoupdate: upgrades a CachyOS desktop on its own when fixed rules score the pending upgrade high enough" width="100%">
+</p>
+
 # arch-autoupdate
 
-Upgrades this CachyOS desktop on its own when fixed rules, with no language model, score the
-pending pacman upgrade high enough. It replaces a Claude session vetting each `pacman -Syu` by hand.
+Upgrades a CachyOS desktop on its own when fixed rules, with no language model, score the pending
+pacman upgrade high enough, and installs it at the next boot, before the login screen.
 
-## How it runs
-
-| When | What |
-|---|---|
-| 15 min after boot, then every 6 h, or when you type `update` | `arch-autoupdate run` scores the pending list from 0 to 100 |
-| Score 70 or more and no hold | downloads the packages and stages them in `/system-update` |
-| Score under 70, or a hold | stages nothing and writes the reason |
-| Next boot after a stage | systemd's offline-update mode installs exactly the checked packages before the login screen, then reboots |
-| Very first stage | a test boot that installs nothing; upgrades stage only after it passes |
-| Each check | updates system Flatpaks and installs the NVIDIA GL extension that matches the running driver |
-| Each new terminal | prints any hold that waits on you, then, once, what the last install or Flatpak update changed, and names `update claude` when something needs judgment (`shell/arch-autoupdate.bash`, sourced by `~/.bashrc`) |
-| A check with no repo upgrade pending | builds AUR updates from plain `git clone`s of aur.archlinux.org and stages them for the next boot |
-
-## Commands
-
-| Command | Does |
-|---|---|
-| `update` | runs the check now, without a password, and prints the result |
-| `update claude` | starts Claude Code on the holds, .pacnew files and pacman warnings the updater leaves to you |
-| `arch-autoupdate check` | dry run: scores the pending upgrade, changes nothing |
-| `arch-autoupdate status` | last check, what is staged, last install |
-| `sudo arch-autoupdate ack <id>` | marks a news item as handled after you did what it asks |
-| `sudo arch-autoupdate aur-approve <base>` | lets an AUR change you have read build |
-
-## Rules
-
-Holds, each of which stops the upgrade whatever the score: pacman's dry run fails, `pacman.conf`
-lacks the x86_64_v4 architecture, Arch or CachyOS news since the last full upgrade asks for manual
-intervention, a program pacman does not upgrade would lose a library it links, low space on `/` or
-the ESP (EFI system partition), no snapper with snap-pac.
-
-Points off: kernel, NVIDIA, mesa, glibc, systemd, bootloader, Plasma, Qt, python and pacman updates
-by the size of the version jump, shrinking as the build ages; open bug reports against the new
-versions that can apply to this machine's hardware and setup; recent news naming a pending package;
-a local build that a repo build replaces.
-
-AUR: an update builds on its own only when its PKGBUILD and .SRCINFO change in nothing but the
-version and checksums since the commit the installed build came from. Anything else, such as a new
-file, dependency, maintainer or build step, waits for you to read the diff the hold names. Builds
-run with `makepkg` as the `aurbuild` user, with `/home` hidden.
-
-Weights are at the top of `arch-autoupdate`, the threshold in `/etc/arch-autoupdate.conf`.
-
-## Install or update
-
-```bash
-sudo bash ~/Projects/arch-autoupdate/install.sh
-```
-
-Logs are in `/var/log/arch-autoupdate`. To undo an upgrade, boot the snapper snapshot taken before
-it from the Limine boot menu.
+[src/docs/how-it-works.md](src/docs/how-it-works.md) has the commands and the rules, and
+[src/installing.md](src/installing.md) what installing it puts where. Code AGPL-3.0-or-later, the
+rest CC BY-SA 4.0.

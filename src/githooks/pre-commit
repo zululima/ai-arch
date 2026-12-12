@@ -1,0 +1,2 @@
+#!/bin/sh
+python3 -m unittest discover -s src/tests -q && bash -n src/update src/shell/arch-autoupdate.bash

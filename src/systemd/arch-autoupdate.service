@@ -1,6 +1,6 @@
 [Unit]
 Description=Score the pending pacman upgrade and stage it for the next boot when it passes
-Documentation=file:///home/akira/Projects/arch-autoupdate/README.md
+Documentation=https://github.com/zululima/arch-autoupdate
 Wants=network-online.target
 After=network-online.target
 
