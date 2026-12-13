@@ -1,19 +1,23 @@
 # Installing ds5-rumble-power
 
-ds5-rumble-power is one Python 3 script, `src/ds5-rumble-power`, that uses only the standard
-library.
+ds5-rumble-power is one Rust program, `src/main.rs`, that uses only Rust's standard library.
 
 ## What it needs
 
-- Python 3.
+- Rust and cargo to build it, such as Arch's `rust` package.
 - Write access to the DualSense's hidraw device, such as `/dev/hidraw5`. The udev rules of Steam's
   `steam-devices` package give it to the user at the seat (`60-steam-input.rules` tags the DualSense
-  and DualSense Edge with `uaccess`). Without access the script prints the device and the error.
+  and DualSense Edge with `uaccess`). Without access it logs the device and the error.
 
 ## Where it goes
 
-The script goes on the PATH as a link or a copy, such as `~/.local/bin/ds5-rumble-power`. A link
-keeps it up to date with a `git pull`.
+cargo builds it and puts the program in `~/.local/bin/ds5-rumble-power`, with its own records of
+the install in `~/.local/.crates.toml` and `~/.local/.crates2.json`. Run from the checkout, and
+again after a `git pull`:
+
+```bash
+cargo install --path src --root ~/.local
+```
 
 ## Holding it for one game
 
@@ -32,9 +36,15 @@ Only the power level the DualSense keeps for its rumble motors and its trigger e
 the same step. The pad keeps it until it is switched off or unplugged, or until
 `ds5-rumble-power 100` sets full power again. `ds5-rumble-power hold` sets full power again itself
 when the process it watches exits, or when it gets SIGTERM, SIGINT or SIGHUP, and logs each change
-to its standard output.
+to its standard output once.
 
 ## Removing it
 
-Delete the link or copy from the PATH, and the line that starts it from any launch script. A pad
-left at a lower power gets full power back with `ds5-rumble-power 100`, or when it is switched off.
+A pad left at a lower power gets full power back with `ds5-rumble-power 100`, or when it is
+switched off. cargo then removes the program and its records:
+
+```bash
+cargo uninstall --root ~/.local ds5-rumble-power
+```
+
+The line that starts it goes from any launch script too.

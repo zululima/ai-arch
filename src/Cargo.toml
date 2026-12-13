@@ -1,0 +1,17 @@
+[package]
+name = "ds5-rumble-power"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Turn a DualSense's rumble down on Linux, for one game or all"
+repository = "https://github.com/zululima/ds5-rumble-power"
+
+[[bin]]
+name = "ds5-rumble-power"
+path = "main.rs"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
