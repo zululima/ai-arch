@@ -201,23 +201,29 @@ class Tray:
             self.apps[m.group(1)] = {"state": "done", "at": when}
 
     def app_name(self, appid):
-        if appid not in self.names:
-            self.names[appid] = None
+        # Only apps with a name are listed as left, and a game uninstalled
+        # while the tray runs loses its manifest, so a name lasts only as
+        # long as the manifest it came from.
+        known = self.names.get(appid)
+        if known and os.path.exists(known[1]):
+            return known[0]
+        self.names.pop(appid, None)
+        try:
+            with open(os.path.join(STEAM, "steamapps/libraryfolders.vdf")) as f:
+                libraries = re.findall(r'"path"\s+"([^"]+)"', f.read())
+        except OSError:
+            libraries = [STEAM]
+        for library in libraries:
+            manifest = f"{library}/steamapps/appmanifest_{appid}.acf"
             try:
-                with open(os.path.join(STEAM, "steamapps/libraryfolders.vdf")) as f:
-                    libraries = re.findall(r'"path"\s+"([^"]+)"', f.read())
+                with open(manifest) as f:
+                    m = re.search(r'"name"\s+"([^"]+)"', f.read())
             except OSError:
-                libraries = [STEAM]
-            for library in libraries:
-                try:
-                    with open(f"{library}/steamapps/appmanifest_{appid}.acf") as f:
-                        m = re.search(r'"name"\s+"([^"]+)"', f.read())
-                except OSError:
-                    continue
-                if m:
-                    self.names[appid] = m.group(1)
-                    break
-        return self.names[appid]
+                continue
+            if m:
+                self.names[appid] = (m.group(1), manifest)
+                return m.group(1)
+        return None
 
     def describe(self, appid, figures=True):
         progress = self.apps.get(appid, {}).get("progress")
