@@ -1,0 +1,12 @@
+[Unit]
+Description=Set stuck screen dimming back to 100% after wake, unlock or input after idle (KDE bug 513809)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/plasma-undim
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

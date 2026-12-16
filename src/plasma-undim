@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+
+# Workaround for KDE bug 513809: PowerDevil can leave KWin's output dimming at
+# 30% after the screens were dimmed. Whenever the displays come back on, on
+# every unlock and whenever input comes back after a minute without any, this
+# sets the dimming of each output that is still below 100% back to 100%.
+# Plasma 6.8.4 still leaves it at 30% (comment 57 on the bug).
+
+set -u
+
+idle_events=${0%/*}/idle-events
+
+stuck_outputs() {
+  kscreen-doctor -o 2>/dev/null | sed $'s/\033\\[[0-9;]*m//g' | awk '
+    $1 == "Output:" { name = $3 }
+    match($0, /dimming to [0-9]+%/) {
+      if (substr($0, RSTART + 11, RLENGTH - 12) + 0 < 100) print name
+    }'
+}
+
+undim() {
+  local outputs output
+  local -a args=()
+  outputs=$(stuck_outputs)
+  [ -n "$outputs" ] || return 0
+  for output in $outputs; do
+    args+=("output.${output}.dimming.100")
+  done
+  echo "dimming below 100% on" $outputs "after $1, setting it back to 100%"
+  kscreen-doctor "${args[@]}" >/dev/null
+}
+
+# PowerDevil undoes its own dimming right at wake-up, and 6.8.3 can dim a
+# display again when it is detected anew some seconds later.
+after_wake() {
+  sleep 3
+  undim "$1"
+  sleep 17
+  undim "$1"
+}
+
+# With autolock off, most wakes end in no unlock, and KWin has no signal for
+# displays coming back on.
+watch_displays() {
+  local last='' state
+  while :; do
+    case $(timeout 10 kscreen-doctor --dpms show 2>/dev/null) in
+      *': on'*) state=on ;;
+      *'dpms mode'*) state=off ;;
+      *) state=$last ;;
+    esac
+    if [ "$last" = off ] && [ "$state" = on ]; then
+      after_wake 'the displays came back on' &
+    fi
+    last=$state
+    sleep 5
+  done
+}
+
+# The dimming can also stick with the displays on and no wake or unlock to act
+# on.
+watch_input() {
+  local event
+  while :; do
+    "$idle_events" 60 | while read -r event; do
+      if [ "$event" = resumed ]; then
+        after_wake 'input after a minute idle' &
+      fi
+    done
+    sleep 5
+  done
+}
+
+if [ "${1:-}" = --once ]; then
+  undim 'plasma-undim --once'
+  exit
+fi
+
+watch_displays &
+if [ -x "$idle_events" ]; then
+  watch_input &
+else
+  echo "no $idle_events, so input after idle is not watched"
+fi
+
+gdbus monitor --session --dest org.freedesktop.ScreenSaver --object-path /ScreenSaver |
+  while read -r line; do
+    case $line in
+      *'ScreenSaver.ActiveChanged (false,)'*) after_wake 'an unlock' & ;;
+    esac
+  done
