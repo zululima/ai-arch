@@ -53,6 +53,13 @@ still dims the screens for idle as set in System Settings, since plasma-undim ac
 are back, when PowerDevil should have undone its own dimming. It reads `kscreen-doctor`'s text
 output, so a later Plasma that words it differently stops it from finding stuck outputs.
 
+## Earlier work
+
+[kde-undim-on-unlock](https://github.com/v1ld/kde-undim-on-unlock), which
+[comment 23](https://bugs.kde.org/show_bug.cgi?id=513809#c23) on the bug links, came first, and
+plasma-undim's first version followed it. It is a Python script that checks one output, DP-1 unless
+told another, 2, 6, 20 and 45 seconds after an unlock or after input that follows 15 seconds idle.
+
 ## Removing it
 
 ```bash
