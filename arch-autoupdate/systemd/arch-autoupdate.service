@@ -1,0 +1,11 @@
+[Unit]
+Description=Score the pending pacman upgrade and stage it for the next boot when it passes
+Documentation=https://github.com/zululima/arch-autoupdate
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/arch-autoupdate run
+Nice=10
+IOSchedulingClass=idle

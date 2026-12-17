@@ -1,0 +1,20 @@
+#!/bin/bash
+# update: runs the root updater now, the same run its timer starts after each boot.
+# update claude: starts Claude Code on what the updater left to a person.
+state=/var/lib/arch-autoupdate
+
+if [ "${1:-}" = claude ]; then
+    last=$(ls -t "$state"/updated/*.txt 2>/dev/null | head -n 1)
+    exec claude "arch-autoupdate on this Arch Linux desktop left something to a person. Its status, \
+the holds that wait on me and what its last install or Flatpak update printed follow. Load the \
+cachyos skill, read each news item, bug report, AUR diff and .pacnew file they name, say for each \
+what to do and why, and put every root step into one sudo script as the skill's The run says.
+
+$(/usr/local/bin/arch-autoupdate status)
+
+$(cat "$state"/attention-*.txt 2>/dev/null)
+${last:+$(cat "$last")}"
+fi
+
+systemctl start --wait arch-autoupdate.service
+exec /usr/local/bin/arch-autoupdate status

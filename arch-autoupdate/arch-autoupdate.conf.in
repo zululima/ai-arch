@@ -1,0 +1,13 @@
+[general]
+# the upgrade runs when the confidence is at least this and nothing holds it
+threshold = 70
+pacman_conf = /etc/pacman.conf
+# extra architectures pacman.conf must accept, such as x86_64_v4; none on plain Arch
+extra_arch =
+# folders of programs pacman does not own, checked for libraries the upgrade removes
+scan_paths = @HOME@/.local/bin
+min_free_root_gib = 10
+min_free_esp_mib = 300
+# a news item without a call for manual intervention costs points for this many days
+news_days = 7
+stale_days = 30

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400">
+  <rect width="1280" height="400" fill="#16181d"/>
+  <g transform="translate(96 80) scale(2.5)"><rect x="2" y="2" width="60" height="60" rx="14" fill="#1793d1"/><g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 38v8a5 5 0 0 0 5 5h26a5 5 0 0 0 5-5v-8"/><path d="M32 41V13"/><path d="M21 24l11-11 11 11"/></g></g>
+  <text x="300" y="152" font-family="Noto Sans" font-weight="700" font-size="76" fill="#ffffff">arch-autoupdate</text>
+  <text x="302" y="204" font-family="Noto Sans" font-size="30" fill="#b9bec9">Upgrades an Arch Linux desktop on its own when fixed</text>
+  <text x="302" y="242" font-family="Noto Sans" font-size="30" fill="#b9bec9">rules score the pending upgrade high enough</text>
+  <g transform="translate(96 330)">
+    <text x="1088" y="-22" text-anchor="end" font-family="Noto Sans" font-size="24" fill="#8b91a0">score 73 of 100, threshold 70</text>
+    <rect x="0" y="0" width="1088" height="10" rx="5" fill="#3a3f4b"/>
+    <rect x="0" y="0" width="794" height="10" rx="5" fill="#1793d1"/>
+    <rect x="760" y="-10" width="3" height="30" fill="#ffffff"/>
+  </g>
+</svg>

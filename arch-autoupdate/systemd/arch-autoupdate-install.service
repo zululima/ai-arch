@@ -1,0 +1,14 @@
+# Pulled in by system-update.target through a .wants link, as systemd.offline-updates(7) recommends.
+[Unit]
+Description=Install the upgrade arch-autoupdate staged
+DefaultDependencies=no
+Requires=sysinit.target dbus.socket
+After=sysinit.target system-update-pre.target dbus.socket systemd-journald.socket
+Before=shutdown.target system-update.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/arch-autoupdate install
+FailureAction=reboot
+TimeoutStartSec=2h
+StandardOutput=journal+console
