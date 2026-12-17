@@ -2,21 +2,22 @@
 
 What arch-autoupdate puts where, what it changes on the system, and how each part comes out
 again. A coding agent such as Claude Code can install, update or remove it from this page, in a
-clone of this repository. Everything outside your home folder needs root.
+clone of ai-arch, from whose root the paths below are. Everything outside your home folder needs
+root. It needs snapper with snap-pac on a btrfs root and `pacman-contrib` for `checkupdates`.
 
 ## What goes where
 
 | File | From | What it is |
 | --- | --- | --- |
-| `/usr/local/bin/arch-autoupdate` | `src/arch-autoupdate`, mode 755 | The updater. |
-| `/etc/arch-autoupdate.conf` | `src/arch-autoupdate.conf.in`, mode 644, with `@HOME@` replaced by your home folder, only when the file is missing | Its settings: the score threshold, free space limits and the folders checked for libraries an upgrade removes. |
-| `/etc/systemd/system/arch-autoupdate.service`, `arch-autoupdate.timer` and `arch-autoupdate-install.service` | `src/systemd/`, mode 644 | The check, its timer and the install at boot. |
+| `/usr/local/bin/arch-autoupdate` | `arch-autoupdate/arch-autoupdate`, mode 755 | The updater. |
+| `/etc/arch-autoupdate.conf` | `arch-autoupdate/arch-autoupdate.conf.in`, mode 644, with `@HOME@` replaced by your home folder, only when the file is missing | Its settings: the score threshold, free space limits and the folders checked for libraries an upgrade removes. |
+| `/etc/systemd/system/arch-autoupdate.service`, `arch-autoupdate.timer` and `arch-autoupdate-install.service` | `arch-autoupdate/systemd/`, mode 644 | The check, its timer and the install at boot. |
 | `/etc/systemd/system/system-update.target.wants/arch-autoupdate-install.service` | a link to `../arch-autoupdate-install.service` | Makes systemd's offline-update mode run the install. |
-| `/etc/polkit-1/rules.d/50-arch-autoupdate.rules` | `src/50-arch-autoupdate.rules.in`, mode 644, with `@USER@` replaced by your user name | Lets you start the check without a password, and nothing else. |
-| `/etc/sysusers.d/arch-autoupdate.conf` | `src/sysusers.conf`, mode 644 | The `aurbuild` user that AUR packages build as. |
+| `/etc/polkit-1/rules.d/50-arch-autoupdate.rules` | `arch-autoupdate/50-arch-autoupdate.rules.in`, mode 644, with `@USER@` replaced by your user name | Lets you start the check without a password, and nothing else. |
+| `/etc/sysusers.d/arch-autoupdate.conf` | `arch-autoupdate/sysusers.conf`, mode 644 | The `aurbuild` user that AUR packages build as. |
 | `/var/lib/arch-autoupdate-build/` | a folder owned by `aurbuild` | Where AUR packages build. |
-| `~/.local/bin/update` | a link to `src/update` in the clone | The `update` command. |
-| a line in `~/.bashrc` | a line that sources `src/shell/arch-autoupdate.bash` by its full path in the clone, when the file is there | Prints the holds that wait on you and what the last install changed in each new terminal. |
+| `~/.local/bin/update` | a link to `arch-autoupdate/update` in the clone | The `update` command. |
+| a line in `~/.bashrc` | a line that sources `arch-autoupdate/shell/arch-autoupdate.bash` by its full path in the clone, when the file is there | Prints the holds that wait on you and what the last install changed in each new terminal. |
 | `/var/lib/arch-autoupdate/` and `/var/log/arch-autoupdate/` | written by the updater | Its state, staged upgrades and logs. |
 
 ## What it changes
@@ -40,10 +41,10 @@ clone of this repository. Everything outside your home folder needs root.
 
 ## Updating
 
-Put `src/arch-autoupdate` and any changed unit or rule in place again, with the modes above, and
-run `systemctl daemon-reload` after a unit changed. `/etc/arch-autoupdate.conf` stays as it is.
-`cmp src/arch-autoupdate /usr/local/bin/arch-autoupdate` shows whether the installed updater is
-the clone's.
+Put `arch-autoupdate/arch-autoupdate` and any changed unit or rule in place again, with the modes
+above, and run `systemctl daemon-reload` after a unit changed. `/etc/arch-autoupdate.conf` stays as
+it is. `cmp arch-autoupdate/arch-autoupdate /usr/local/bin/arch-autoupdate` shows whether the
+installed updater is the clone's.
 
 ## Removing it
 

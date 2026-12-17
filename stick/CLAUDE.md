@@ -52,9 +52,11 @@ opened; keep your files in `~/ai-arch`.
 5. Ask what they want on the machine, in their own words. A wish list such as "KDE, btrfs,
    Firefox, OBS, Signal and Claude desktop" settles several questions at once. Then ask what is
    still open, in this order: the target disk; whether to keep anything on it (dual boot) or
-   erase it; disk encryption; filesystem (btrfs with snapshots is a good default); bootloader;
-   desktop (KDE Plasma, GNOME, a light window manager, or none); graphics driver for the GPU you
-   found; hostname; user name; shell; other apps. Skip what the answers already settle.
+   erase it; disk encryption; filesystem (btrfs with snapper snapshots is a good default);
+   bootloader; desktop (KDE Plasma, GNOME, a light window manager, or none); graphics driver for
+   the GPU you found; hostname; user name; shell; other apps; whether the system upgrades itself
+   with arch-autoupdate from this repository, which needs btrfs with snapper. Skip what the
+   answers already settle.
 6. Pick a source for each app. A Flatpak from Flathub comes first when the app works as well in
    its sandbox as installed natively, since the sandbox limits what it can reach. Decide that from
    the consensus online, not from memory: its permissions at
@@ -70,7 +72,8 @@ opened; keep your files in `~/ai-arch`.
    forum threads recommend, and pick what is safest and easiest to keep updated. Write
    `~/ai-arch/config.json` for archinstall with those choices and no credentials: packages from
    the official repositories go in its `packages` list, with `flatpak` when any app is a Flatpak,
-   `fuse2` when an AppImage needs it, and `base-devel` and `git` when any app comes from the AUR.
+   `fuse2` when an AppImage needs it, `base-devel` and `git` when any app comes from the AUR, and
+   `snapper`, `snap-pac`, `pacman-contrib`, `python` and `git` for arch-autoupdate.
    Show a short summary of it, each app with its source, and for any app not from the official
    repositories the reason in a few words.
 7. Give the person the command to run themselves in the session's terminal, which Terminal in
@@ -92,7 +95,15 @@ opened; keep your files in `~/ai-arch`.
    `makedepends` from its `.SRCINFO` with `arch-chroot /mnt pacman -S --needed --asdeps`, run
    `makepkg` as the user, then `arch-chroot /mnt pacman -U` the package it built. A dependency
    that is itself only in the AUR is built the same way first. Tell them that AUR apps do not
-   update with `pacman -Syu`, and offer an AUR helper such as paru, built the same way.
+   update with `pacman -Syu`. When they chose arch-autoupdate in step 5, which upgrades repo and
+   AUR packages alike, clone https://github.com/zululima/ai-arch into `~/Projects/ai-arch` of the
+   new user, as the AUR clones above, and install it as `arch-autoupdate/installing.md` there
+   says, with paths as the installed system sees them and the root steps through
+   `arch-chroot /mnt`, where `systemctl` enables the timer and skips starting it and
+   `daemon-reload`. A snapper
+   config for `/` must exist first, as `snapper --no-dbus -c root list` inside the chroot shows;
+   archinstall makes it when its btrfs snapshot option picked snapper. Otherwise offer an AUR
+   helper such as paru, built the same way.
 9. Offer to install Claude Code for the new user inside the installed system:
    `arch-chroot /mnt runuser -u <user> -- bash -lc 'curl -fsSL https://claude.ai/install.sh | bash'`.
 10. Offer to format the stick for everyday use: a GPT partition table with one exFAT partition,
