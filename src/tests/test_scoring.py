@@ -2,6 +2,7 @@ import datetime as dt
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,8 +10,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.dont_write_bytecode = True
-_loader = importlib.machinery.SourceFileLoader(
-    "arch_autoupdate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "arch-autoupdate"))
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "arch-autoupdate")
+_loader = importlib.machinery.SourceFileLoader("arch_autoupdate", SCRIPT)
 aa = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
 _loader.exec_module(aa)
 
@@ -146,6 +147,30 @@ class ScoreAndVerdict(unittest.TestCase):
         a.take_each(10, 25, "issue", ["a", "b", "c", "d"])
         self.assertEqual([p for p, _, _ in a.points], [10, 10, 5])
         self.assertEqual(a.notes, ["issue (over the cap): d"])
+
+
+class Architecture(unittest.TestCase):
+    def test_a_config_without_extra_arch_takes_plain_arch_pacman_conf_as_it_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            conf = os.path.join(d, "arch-autoupdate.conf")
+            with open(conf, "w") as f:
+                f.write("[general]\npacman_conf = /etc/pacman.conf\n")
+            with mock.patch.object(aa, "CONF_PATH", conf), \
+                    mock.patch.object(aa, "sh", return_value=SimpleNamespace(stdout="x86_64\n")):
+                a = aa.Assessment(aa.load_conf(), d, set())
+                self.assertEqual(a.pacman_conf(), ("/etc/pacman.conf", False))
+
+
+class Reboot(unittest.TestCase):
+    def test_the_sigterm_of_its_own_reboot_ends_the_install_cleanly(self):
+        code = ("import importlib.machinery, importlib.util, os, signal, time\n"
+                f"l = importlib.machinery.SourceFileLoader('aa', {SCRIPT!r})\n"
+                "aa = importlib.util.module_from_spec(importlib.util.spec_from_loader(l.name, l))\n"
+                "l.exec_module(aa)\n"
+                "aa.sh = lambda args: (os.kill(os.getpid(), signal.SIGTERM), time.sleep(5))\n"
+                "aa.reboot()\n"
+                "raise SystemExit(3)\n")
+        self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code], timeout=30).returncode, 0)
 
 
 class Jumps(FrozenTime):

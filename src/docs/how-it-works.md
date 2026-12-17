@@ -27,10 +27,10 @@
 ## Rules
 
 Holds, each of which stops the upgrade whatever the score: pacman's dry run fails, `pacman.conf`
-lacks the architecture `extra_arch` names (x86_64_v4 unless the config sets it empty), Arch news,
-or CachyOS news when `pacman.conf` lists a CachyOS repo, since the last full upgrade asks for manual
-intervention, a program pacman does not upgrade would lose a library it links, low space on `/` or
-the ESP (EFI system partition), no snapper with snap-pac.
+lacks an architecture that `extra_arch` names (none by default), Arch news, or CachyOS news when
+`pacman.conf` lists a CachyOS repo, since the last full upgrade asks for manual intervention, a
+program pacman does not upgrade would lose a library it links, low space on `/` or the ESP (EFI
+system partition), no snapper with snap-pac.
 
 Points off: kernel, NVIDIA, mesa, glibc, systemd, bootloader, Plasma, Qt, python and pacman updates
 by the size of the version jump, shrinking as the build ages; open bug reports against the new
@@ -49,7 +49,9 @@ it from the Limine boot menu.
 
 ## Requirements
 
-- CachyOS or Arch Linux with systemd, Python 3, and snapper with snap-pac on the root subvolume.
+- Arch Linux with systemd, Python 3, and snapper with snap-pac on the root subvolume.
 - Flatpak, for the Flatpak updates, and Claude Code, for `update claude`; both optional.
 
-Tested on CachyOS with KDE Plasma 6.8 and the cachyos-v4 kernels.
+Runs on Arch Linux with KDE Plasma 6.8 and the linux and linux-lts kernels. Until 2026-12-17 it ran
+on CachyOS with the cachyos-v4 kernels, which is where its CachyOS news and kernel issue checks come
+from; they run only while `pacman.conf` lists a CachyOS repo.

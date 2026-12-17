@@ -21,11 +21,10 @@ clone of this repository. Everything outside your home folder needs root.
 
 ## What it changes
 
-- `/etc/pacman.conf`, when `pacman-conf Architecture` does not list `x86_64_v4`: the line
-  `Architecture = auto` becomes `Architecture = auto x86_64_v4`, and the file as it was is kept as
-  `/etc/pacman.conf.before-arch-autoupdate`. Arch's pacman resolves `auto` to `x86_64` alone and
-  refuses the cachyos-v4 kernels without it. On plain Arch, skip this change and set
-  `extra_arch =` empty in `/etc/arch-autoupdate.conf`.
+- Nothing in `/etc/pacman.conf`. Only when you set `extra_arch` in `/etc/arch-autoupdate.conf`,
+  such as to `x86_64_v4` for a repository built for it, must the `Architecture` line list it too,
+  as in `Architecture = auto x86_64_v4`, since Arch's pacman resolves `auto` to `x86_64` alone.
+  Until it does, each check holds the upgrade.
 - Once the files are in place, `systemd-sysusers /etc/sysusers.d/arch-autoupdate.conf` adds the
   `aurbuild` user, `systemctl daemon-reload` reads the units, and `systemctl enable --now
   arch-autoupdate.timer` starts the timer. Past the first 15 minutes after boot, enabling it
@@ -54,5 +53,4 @@ the clone's.
 - Delete the files and folders in the table, the link in `system-update.target.wants` included,
   then run `systemctl daemon-reload`.
 - `userdel aurbuild` removes the build user.
-- The `x86_64_v4` in `pacman.conf` can stay, since the cachyos-v4 kernels need it.
 - Remove the line from `~/.bashrc`, and delete `~/.cache/arch-autoupdate-seen`.

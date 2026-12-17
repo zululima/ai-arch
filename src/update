@@ -5,7 +5,7 @@ state=/var/lib/arch-autoupdate
 
 if [ "${1:-}" = claude ]; then
     last=$(ls -t "$state"/updated/*.txt 2>/dev/null | head -n 1)
-    exec claude "arch-autoupdate on this CachyOS desktop left something to a person. Its status, \
+    exec claude "arch-autoupdate on this Arch Linux desktop left something to a person. Its status, \
 the holds that wait on me and what its last install or Flatpak update printed follow. Load the \
 cachyos skill, read each news item, bug report, AUR diff and .pacnew file they name, say for each \
 what to do and why, and put every root step into one sudo script as the skill's The run says.

@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import urllib.request
@@ -39,7 +40,7 @@ ATTENTION_CHECK = os.path.join(STATE_DIR, "attention-check.txt")
 ATTENTION_INSTALL = os.path.join(STATE_DIR, "attention-install.txt")
 # one file per install or Flatpak update, which the shell prints once in the next terminal
 UPDATED_DIR = os.path.join(STATE_DIR, "updated")
-MAIN_PACKAGE = {"kernel": "linux-cachyos", "nvidia": "nvidia-utils", "firmware": "linux-firmware",
+MAIN_PACKAGE = {"kernel": "linux", "nvidia": "nvidia-utils", "firmware": "linux-firmware",
                 "mesa": "mesa", "libc": "glibc", "systemd": "systemd", "boot": "limine",
                 "plasma": "plasma-workspace", "qt": "qt6-base", "python": "python", "pacman": "pacman"}
 AUR_URL = "https://aur.archlinux.org"
@@ -54,7 +55,7 @@ USER_AGENT = "arch-autoupdate/1 (+https://archlinux.org)"
 DEFAULTS = {
     "threshold": "70",
     "pacman_conf": "/etc/pacman.conf",
-    "extra_arch": "x86_64_v4",
+    "extra_arch": "",
     "scan_paths": "",
     "min_free_root_gib": "10",
     "min_free_esp_mib": "300",
@@ -1121,6 +1122,12 @@ def cmd_install(args):
     write_file(os.path.join(STATE_DIR, "last-install.txt"), "\n".join(summary) + "\n")
     attention(ATTENTION_INSTALL, [l for l in summary if l.startswith("FAILED")])
     plymouth("arch-autoupdate: done, rebooting")
+    reboot()
+
+
+def reboot():
+    # the reboot stops this unit with SIGTERM before the script returns, which is how it should end
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     sh(["systemctl", "reboot"])
 
 

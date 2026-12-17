@@ -2,8 +2,8 @@
 # the upgrade runs when the confidence is at least this and nothing holds it
 threshold = 70
 pacman_conf = /etc/pacman.conf
-# architectures pacman.conf must accept for the cachyos-v4 kernels
-extra_arch = x86_64_v4
+# extra architectures pacman.conf must accept, such as x86_64_v4; none on plain Arch
+extra_arch =
 # folders of programs pacman does not own, checked for libraries the upgrade removes
 scan_paths = @HOME@/.local/bin
 min_free_root_gib = 10
