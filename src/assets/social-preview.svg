@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#0b141e"/><stop offset="0.6" stop-color="#16263a"/><stop offset="1" stop-color="#1f4a6e"/>
+</linearGradient></defs>
+<rect width="1280" height="640" fill="url(#bg)"/>
+<rect x="80" y="330" width="784" height="250" rx="10" fill="#1b2838" stroke="#66c0f4" stroke-opacity="0.5" stroke-width="2"/>
+<text x="93" y="350" font-family="Noto Sans" font-weight="700" font-size="16" fill="#c7d5e0">Library</text>
+<rect x="93" y="370" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="282" y="370" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="471" y="370" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="660" y="370" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="93" y="468" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="282" y="468" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="471" y="468" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="660" y="468" width="180" height="89" rx="6" fill="#2a475e"/>
+<rect x="909" y="330" width="291" height="250" rx="10" fill="#1b2838" stroke="#66c0f4" stroke-opacity="0.5" stroke-width="2"/>
+<text x="922" y="350" font-family="Noto Sans" font-weight="700" font-size="16" fill="#c7d5e0">Friends</text>
+<circle cx="931" cy="384" r="9" fill="#57cbde"/>
+<rect x="949" y="381" width="237" height="6" rx="4" fill="#57cbde" fill-opacity="0.6"/>
+<circle cx="931" cy="426" r="9" fill="#57cbde"/>
+<rect x="949" y="423" width="237" height="6" rx="4" fill="#57cbde" fill-opacity="0.6"/>
+<circle cx="931" cy="468" r="9" fill="#898989"/>
+<rect x="949" y="465" width="237" height="6" rx="4" fill="#898989" fill-opacity="0.6"/>
+<circle cx="931" cy="510" r="9" fill="#898989"/>
+<rect x="949" y="507" width="237" height="6" rx="4" fill="#898989" fill-opacity="0.6"/>
+<text x="80" y="150" font-family="Noto Sans" font-weight="700" font-size="72" fill="#ffffff">steam-friends-at-login</text>
+<text x="83" y="207" font-family="Noto Sans" font-size="34" fill="#c7d5e0">Opens Steam's library and friends list every time</text>
+<text x="83" y="255" font-family="Noto Sans" font-size="34" fill="#c7d5e0">Steam starts on Linux, not only at login</text>
+</svg>
