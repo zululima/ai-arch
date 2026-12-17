@@ -27,7 +27,8 @@
 ## Rules
 
 Holds, each of which stops the upgrade whatever the score: pacman's dry run fails, `pacman.conf`
-lacks the x86_64_v4 architecture, Arch or CachyOS news since the last full upgrade asks for manual
+lacks the architecture `extra_arch` names (x86_64_v4 unless the config sets it empty), Arch news,
+or CachyOS news when `pacman.conf` lists a CachyOS repo, since the last full upgrade asks for manual
 intervention, a program pacman does not upgrade would lose a library it links, low space on `/` or
 the ESP (EFI system partition), no snapper with snap-pac.
 

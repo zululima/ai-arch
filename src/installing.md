@@ -24,7 +24,8 @@ clone of this repository. Everything outside your home folder needs root.
 - `/etc/pacman.conf`, when `pacman-conf Architecture` does not list `x86_64_v4`: the line
   `Architecture = auto` becomes `Architecture = auto x86_64_v4`, and the file as it was is kept as
   `/etc/pacman.conf.before-arch-autoupdate`. Arch's pacman resolves `auto` to `x86_64` alone and
-  refuses the cachyos-v4 kernels without it.
+  refuses the cachyos-v4 kernels without it. On plain Arch, skip this change and set
+  `extra_arch =` empty in `/etc/arch-autoupdate.conf`.
 - Once the files are in place, `systemd-sysusers /etc/sysusers.d/arch-autoupdate.conf` adds the
   `aurbuild` user, `systemctl daemon-reload` reads the units, and `systemctl enable --now
   arch-autoupdate.timer` starts the timer. Past the first 15 minutes after boot, enabling it

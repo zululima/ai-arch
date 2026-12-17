@@ -185,9 +185,10 @@ def rss(*items):
 
 class News(FrozenTime):
     SINCE = NOW - dt.timedelta(days=5)
-    ARCH, CACHY = (url for _, url, _ in aa.NEWS_FEEDS)
+    ARCH, CACHY = (url for _, url, _, _ in aa.NEWS_FEEDS)
 
-    def run_news(self, arch_items=(), cachy_items=(), pages=None, acked=(), down=()):
+    def run_news(self, arch_items=(), cachy_items=(), pages=None, acked=(), down=(),
+                 repos=("core", "extra", "multilib", "cachyos")):
         feeds = {self.ARCH: rss(*arch_items), self.CACHY: rss(*cachy_items)}
         pages = pages or {}
 
@@ -200,7 +201,8 @@ class News(FrozenTime):
 
         a = assessment([pkg("mesa", "25.2.7-1", "25.3.0-1"), pkg("linux-cachyos", "6.17.1-1", "6.17.2-1")],
                        acked=acked)
-        with mock.patch.object(aa, "fetch", side_effect=fetch):
+        with mock.patch.object(aa, "fetch", side_effect=fetch), \
+                mock.patch.object(aa.Assessment, "repos", return_value=list(repos)):
             a.rule_news(self.SINCE)
         return a
 
@@ -238,6 +240,15 @@ class News(FrozenTime):
     def test_a_longer_name_does_not_count_for_a_pending_package(self):
         a = self.run_news([("lib32-mesa and mesa-utils news", "https://a/1", "g1", NOW - dt.timedelta(days=1), "")])
         self.assertEqual(a.points, [])
+
+    def test_cachyos_news_counts_only_with_a_cachyos_repo(self):
+        arch_only = ("core", "extra", "multilib")
+        a = self.run_news(cachy_items=[("Release notes", "https://c/1", "c1", NOW - dt.timedelta(days=1),
+                                        "short summary")],
+                          pages={"https://c/1": "<p>Action required: rebuild your initramfs</p>"},
+                          repos=arch_only)
+        self.assertEqual(a.holds, [])
+        self.assertEqual(self.run_news(down={self.CACHY}, repos=arch_only).holds, [])
 
     def test_a_feed_that_does_not_answer_holds_without_needing_you(self):
         a = self.run_news(down={self.CACHY})

@@ -62,9 +62,10 @@ DEFAULTS = {
     "news_days": "7",
 }
 
+# (source, feed, read each item's page, repo name prefix pacman.conf must list for the feed to count)
 NEWS_FEEDS = [
-    ("Arch", "https://archlinux.org/feeds/news/", False),
-    ("CachyOS", "https://cachyos.org/rss.xml", True),
+    ("Arch", "https://archlinux.org/feeds/news/", False, ""),
+    ("CachyOS", "https://cachyos.org/rss.xml", True, "cachyos"),
 ]
 MANUAL_RE = re.compile(
     r"manual intervention|requires? manual|intervention (is )?required|"
@@ -280,6 +281,9 @@ class Assessment:
             g.write(re.sub(r"(?m)^Architecture\s*=.*$", "Architecture = " + " ".join(arch + extra), f.read()))
         return copy, True
 
+    def repos(self):
+        return sh(["pacman-conf", "--config", self.conf["pacman_conf"], "--repo-list"]).stdout.split()
+
     # --- the pending upgrade -------------------------------------------------
     def sync_db(self):
         os.makedirs(self.dbdir, exist_ok=True)
@@ -446,7 +450,10 @@ class Assessment:
             return
         names = {p["name"] for p in self.pending if len(p["name"]) >= 4}
         news_named = []
-        for source, url, fetch_page in NEWS_FEEDS:
+        repos = self.repos()
+        for source, url, fetch_page, repo_prefix in NEWS_FEEDS:
+            if repo_prefix and not any(r.startswith(repo_prefix) for r in repos):
+                continue
             try:
                 root = ET.fromstring(fetch(url))
             except Exception as e:
