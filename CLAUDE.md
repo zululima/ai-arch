@@ -1,10 +1,13 @@
-# ai-arch
+# arch-desktop
 
-Builds an Arch Linux install USB stick that opens the Claude desktop app and Chrome on boot. This
-file is what Claude runs on the machine that builds the stick. `stick/CLAUDE.md` is what Claude
-follows on the stick. `arch-autoupdate/` is the updater the stick offers for the installed system,
-and `arch-autoupdate/CLAUDE.md` is what Claude runs when working on it. `rustdesk-start-hidden/`
-keeps RustDesk in the tray on a Plasma desktop it hosts, installed as its `installing.md` says.
+Builds an Arch Linux install USB stick that opens the Claude desktop app and Chrome on boot, and
+holds tools for the desktop it installs. This file is what Claude runs on the machine that builds
+the stick. `stick/CLAUDE.md` is what Claude follows on the stick. `arch-autoupdate/` is the updater
+the stick offers for the installed system, and `arch-autoupdate/CLAUDE.md` is what Claude runs when
+working on it. `rustdesk-start-hidden/`, `plasma-undim/`, `steam-shader-tray/`,
+`steam-friends-at-login/` and `ds5-rumble-power/` are desktop tools, each installed as its
+`installing.md` says. The stick keeps ai-arch, the repository's name until 2026-12-19, in its
+command, files and folders, such as `ai-arch`, `/etc/ai-arch.conf` and `~/.cache/ai-arch-vm`.
 
 ## Build a stick
 
@@ -72,6 +75,12 @@ boots the installed disk, which stays in `~/.cache/ai-arch-vm` until the person 
   in `rustdesk-start-hidden/installing.md`.
 - A change under `arch-autoupdate/` gets the checks `arch-autoupdate/CLAUDE.md` names, which
   `git config core.hooksPath arch-autoupdate/githooks` runs before each commit.
+- `cargo build --locked --manifest-path plasma-undim/Cargo.toml`, and the same with
+  `ds5-rumble-power/Cargo.toml`, on a change to either.
+- `python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())'
+  steam-shader-tray/steam-shader-tray` on a change to the tray, whose reading of Steam's
+  `logs/shader_log.txt` is tested through `Tray.feed` with the log's raw bytes, since each of its
+  lines ends in CR LF.
 - `scripts/build-iso.sh --keymap us --xkb-layout us --timezone UTC --cidata-only --out <scratch>`
   builds only the CIDATA image and `user-data`; check `user-data` with
   `cloud-init schema --config-file`.

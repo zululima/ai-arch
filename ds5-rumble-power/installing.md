@@ -1,6 +1,7 @@
 # Installing ds5-rumble-power
 
-ds5-rumble-power is one Rust program, `src/main.rs`, that uses only Rust's standard library.
+ds5-rumble-power is one Rust program, `ds5-rumble-power/main.rs`, that uses only Rust's standard
+library.
 
 ## What it needs
 
@@ -12,11 +13,11 @@ ds5-rumble-power is one Rust program, `src/main.rs`, that uses only Rust's stand
 ## Where it goes
 
 cargo builds it and puts the program in `~/.local/bin/ds5-rumble-power`, with its own records of
-the install in `~/.local/.crates.toml` and `~/.local/.crates2.json`. Run from the checkout, and
-again after a `git pull`:
+the install in `~/.local/.crates.toml` and `~/.local/.crates2.json`. Run from the root of a clone
+of arch-desktop, and again after a `git pull`:
 
 ```bash
-cargo install --path src --root ~/.local
+cargo install --path ds5-rumble-power --root ~/.local
 ```
 
 ## Holding it for one game

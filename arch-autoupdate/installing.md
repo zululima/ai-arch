@@ -2,8 +2,8 @@
 
 What arch-autoupdate puts where, what it changes on the system, and how each part comes out
 again. A coding agent such as Claude Code can install, update or remove it from this page, in a
-clone of ai-arch, from whose root the paths below are. Everything outside your home folder needs
-root. It needs snapper with snap-pac on a btrfs root and `pacman-contrib` for `checkupdates`.
+clone of arch-desktop, from whose root the paths below are. Everything outside your home folder
+needs root. It needs snapper with snap-pac on a btrfs root and `pacman-contrib` for `checkupdates`.
 
 ## What goes where
 

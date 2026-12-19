@@ -1,7 +1,7 @@
 # Install Arch Linux on this machine
 
-You run on the official Arch Linux live system, booted from a USB stick that ai-arch made: in the
-Claude desktop app as the user `claude`, who has sudo without a password, or as root on the
+You run on the official Arch Linux live system, booted from a USB stick that arch-desktop made: in
+the Claude desktop app as the user `claude`, who has sudo without a password, or as root on the
 console when the app failed. In the app, run every command that needs root with `sudo`, and read
 web pages such as the ArchWiki in Google Chrome, which runs beside the app, through Claude in
 Chrome: the ArchWiki answers plain downloads with a bot check, and some sites block the app's own
@@ -96,8 +96,9 @@ opened; keep your files in `~/ai-arch`.
    `makepkg` as the user, then `arch-chroot /mnt pacman -U` the package it built. A dependency
    that is itself only in the AUR is built the same way first. Tell them that AUR apps do not
    update with `pacman -Syu`. When they chose arch-autoupdate in step 5, which upgrades repo and
-   AUR packages alike, clone https://github.com/zululima/ai-arch into `~/Projects/ai-arch` of the
-   new user, as the AUR clones above, and install it as `arch-autoupdate/installing.md` there
+   AUR packages alike, clone https://github.com/zululima/arch-desktop into
+   `~/Projects/arch-desktop` of the new user, as the AUR clones above, and install it as
+   `arch-autoupdate/installing.md` there
    says, with paths as the installed system sees them and the root steps through
    `arch-chroot /mnt`, where `systemctl` enables the timer and skips starting it and
    `daemon-reload`. A snapper

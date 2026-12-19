@@ -1,9 +1,9 @@
 # Installing rustdesk-start-hidden
 
 What rustdesk-start-hidden puts where, what it changes and how each part comes out again. A coding
-agent such as Claude Code can install, update or remove it from this page, in a clone of ai-arch,
-from whose root the paths below are. Nothing needs root. It needs Plasma 6 and the RustDesk Flatpak,
-`com.rustdesk.RustDesk`, and has run on Plasma 6.8.4 with RustDesk 1.5.5.
+agent such as Claude Code can install, update or remove it from this page, in a clone of
+arch-desktop, from whose root the paths below are. Nothing needs root. It needs Plasma 6 and the
+RustDesk Flatpak, `com.rustdesk.RustDesk`, and has run on Plasma 6.8.4 with RustDesk 1.5.5.
 
 ## What goes where
 

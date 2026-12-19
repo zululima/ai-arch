@@ -1,6 +1,6 @@
 # arch-autoupdate
 
-Paths are from the root of the ai-arch checkout.
+Paths are from the root of the arch-desktop checkout.
 
 - Dry run, no root: `arch-autoupdate/arch-autoupdate check` (reads `/etc/arch-autoupdate.conf`, or
   the file `ARCH_AUTOUPDATE_CONF` names).

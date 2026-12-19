@@ -1,7 +1,8 @@
 # Installing steam-friends-at-login
 
 What it puts where for the current user, what it does and how it comes out again. A coding agent
-such as Claude Code can install or remove it from this page, in a clone of this repository.
+such as Claude Code can install or remove it from this page, in a clone of arch-desktop, from whose
+root the paths below are.
 
 ## What it needs
 
@@ -15,13 +16,14 @@ such as Claude Code can install or remove it from this page, in a clone of this 
 
 | File | From | What it is |
 | --- | --- | --- |
-| `~/.local/bin/steam-friends-at-login` | `src/steam-friends-at-login`, mode 755 | The script, in POSIX shell. It runs until logout. |
+| `~/.local/bin/steam-friends-at-login` | `steam-friends-at-login/steam-friends-at-login`, mode 755 | The script, in POSIX shell. It runs until logout. |
 | `~/.config/autostart/steam-friends-at-login.desktop` | written on install | Starts the script at login. |
 
 In the clone, the script goes in place with:
 
 ```bash
-install -Dm 755 src/steam-friends-at-login ~/.local/bin/steam-friends-at-login
+install -Dm 755 steam-friends-at-login/steam-friends-at-login \
+  ~/.local/bin/steam-friends-at-login
 ```
 
 The autostart entry holds this, with `/home/you` written as the full home folder, since a desktop
