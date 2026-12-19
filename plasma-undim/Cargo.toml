@@ -1,0 +1,18 @@
+[package]
+name = "idle-events"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Prints idled and resumed when the Wayland session's input goes idle and comes back"
+repository = "https://github.com/zululima/plasma-undim"
+
+[[bin]]
+name = "idle-events"
+path = "idle-events.rs"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+[profile.release]
+strip = true
