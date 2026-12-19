@@ -1,0 +1,83 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Opens the Steam library and then the friends list each time Steam starts and signs in: at
+# login, where Steam starts with -silent, and at every later start, from the menu, a script or
+# Steam's own restart. Started at login by ~/.config/autostart/steam-friends-at-login.desktop, it
+# runs until logout. STEAM_FRIENDS_DRY_RUN=1 prints the commands instead of sending them.
+
+export LC_ALL=C
+log="$HOME/.local/share/Steam/logs/webhelper_js.txt"
+send=${STEAM_FRIENDS_DRY_RUN:+echo}
+
+say() { echo "steam-friends-at-login: $*"; }
+
+# At the login of 2026-11-30 Steam logged the friends request but never the library one sent a
+# moment before it, so the library request repeats until KWin has a window titled Steam.
+library_shown() {
+  busctl --user --json=short call org.kde.KWin /WindowsRunner org.kde.krunner1 Match s Steam \
+    2>/dev/null | jq -e '[.data[0][] | select(.[1] == "Steam")] | length > 0' >/dev/null
+}
+
+open_library() {
+  tries=0
+  until library_shown || [ "$tries" -ge 6 ]; do
+    $send /usr/bin/steam steam://open/games
+    tries=$((tries + 1))
+    [ -n "$send" ] && return
+    sleep 5
+  done
+  say "library requested $tries times, window shown: $(library_shown && echo yes || echo no)"
+}
+
+# Firefox can open over the library at login, so once it has a window, or after 60 s, the library
+# is activated through KWin's window runner, which raises it over Firefox.
+raise_library() {
+  tries=0
+  until busctl --user --json=short call org.kde.KWin /WindowsRunner org.kde.krunner1 Match s firefox \
+      2>/dev/null | jq -e '.data[0] | length > 0' >/dev/null || [ "$tries" -ge 30 ]; do
+    tries=$((tries + 1)); sleep 2
+  done
+  id=$(busctl --user --json=short call org.kde.KWin /WindowsRunner org.kde.krunner1 Match s Steam \
+    2>/dev/null | jq -r '[.data[0][] | select(.[1] == "Steam")][0][0] // empty')
+  [ -n "$id" ] && $send busctl --user call org.kde.KWin /WindowsRunner org.kde.krunner1 Run ss "$id" "" &&
+    say "library raised"
+}
+
+signed_in_since() {
+  awk -v since="[$1]" '
+    substr($0, 1, 21) >= since && /friendsui FriendStore Init: .* CM logged on/ { found = 1 }
+    END { exit !found }' "$log" 2>/dev/null
+}
+
+# A game from Steam runs in an app-steam-app scope and Melee in a melee-dolphin service of its own.
+game_running() {
+  [ -n "$(systemctl --user list-units --state=active --no-legend --plain \
+    'app-steam-app*' 'melee-dolphin-*' 2>/dev/null)" ]
+}
+
+# A Steam process counts once. One already running for over 5 minutes when first seen, as when
+# this script starts again mid-session, or one that has not signed in by then, is left as it is.
+done_pid=
+while :; do
+  pid=$(pgrep -o -x steam)
+  if [ -n "$pid" ] && [ "$pid" != "$done_pid" ]; then
+    started=$(date -d "$(ps -o lstart= -p "$pid")" '+%F %T' 2>/dev/null)
+    age=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')
+    if [ -n "$started" ] && signed_in_since "$started" && [ "${age:-0}" -le 300 ]; then
+      done_pid=$pid
+      if game_running; then
+        say "Steam $pid signed in while a game runs, so its windows open when no game runs"
+        while game_running; do sleep 5; done
+      fi
+      if pgrep -x steam | grep -qx "$pid"; then
+        open_library
+        raise_library
+        $send /usr/bin/steam steam://open/friends
+      fi
+    elif [ "${age:-0}" -gt 300 ]; then
+      done_pid=$pid
+      say "Steam $pid started $age s ago, so its windows stay as they are"
+    fi
+  fi
+  sleep 3
+done
