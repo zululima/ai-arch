@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Description": "Starts RustDesk's main window minimized and off the taskbar, until it is opened from the tray icon",
+        "EnabledByDefault": false,
+        "Icon": "com.rustdesk.RustDesk",
+        "Id": "rustdesk-start-hidden",
+        "License": "MIT",
+        "Name": "RustDesk starts hidden",
+        "Version": "1"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

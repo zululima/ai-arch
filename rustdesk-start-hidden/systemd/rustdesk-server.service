@@ -1,0 +1,13 @@
+[Unit]
+Description=RustDesk server for incoming connections
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/flatpak run com.rustdesk.RustDesk
+ExecStop=-/usr/bin/flatpak kill com.rustdesk.RustDesk
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

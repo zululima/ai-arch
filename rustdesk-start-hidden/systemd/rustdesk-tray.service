@@ -1,0 +1,12 @@
+[Unit]
+Description=RustDesk tray icon
+PartOf=rustdesk-server.service
+After=rustdesk-server.service
+
+[Service]
+ExecStart=/usr/bin/flatpak run com.rustdesk.RustDesk --tray
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=rustdesk-server.service

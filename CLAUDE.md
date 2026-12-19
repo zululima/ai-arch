@@ -3,7 +3,8 @@
 Builds an Arch Linux install USB stick that opens the Claude desktop app and Chrome on boot. This
 file is what Claude runs on the machine that builds the stick. `stick/CLAUDE.md` is what Claude
 follows on the stick. `arch-autoupdate/` is the updater the stick offers for the installed system,
-and `arch-autoupdate/CLAUDE.md` is what Claude runs when working on it.
+and `arch-autoupdate/CLAUDE.md` is what Claude runs when working on it. `rustdesk-start-hidden/`
+keeps RustDesk in the tray on a Plasma desktop it hosts, installed as its `installing.md` says.
 
 ## Build a stick
 
@@ -67,6 +68,8 @@ boots the installed disk, which stays in `~/.cache/ai-arch-vm` until the person 
 ## Check a change
 
 - `bash -n` and `shellcheck` on every changed script.
+- `node --check` on `rustdesk-start-hidden/package/contents/code/main.js`, and on Plasma the check
+  in `rustdesk-start-hidden/installing.md`.
 - A change under `arch-autoupdate/` gets the checks `arch-autoupdate/CLAUDE.md` names, which
   `git config core.hooksPath arch-autoupdate/githooks` runs before each commit.
 - `scripts/build-iso.sh --keymap us --xkb-layout us --timezone UTC --cidata-only --out <scratch>`
